@@ -63,6 +63,8 @@ data class RunState(
     val downloadLine: String = "",
     /** Nếu đang làm tiếp video dở dang: mô tả phần đã xong lần trước. */
     val resumedFrom: String? = null,
+    /** Ngôn ngữ chính của video (sau khi tự nhận hoặc theo cài đặt). */
+    val detectedLang: String? = null,
     val error: String? = null,
 ) {
     val running: Boolean

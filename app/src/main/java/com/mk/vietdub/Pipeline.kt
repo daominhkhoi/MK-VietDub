@@ -19,6 +19,7 @@ import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.mk.vietdub.engine.AudioDecoder
 import com.mk.vietdub.engine.GoogleTranslate
 import com.mk.vietdub.engine.JobStore
+import com.mk.vietdub.engine.LanguageLock
 import com.mk.vietdub.engine.Models
 import com.mk.vietdub.engine.OutputVideo
 import com.mk.vietdub.engine.Segment
@@ -165,25 +166,30 @@ class Pipeline(
                 provider = "cpu",
             ),
         )
-        Diag.step("Nạp SenseVoice (${settings.threads} luồng, ngôn ngữ='${settings.language}')")
-        val recognizer = try {
-            OfflineRecognizer(
-                assetManager = null,
-                config = OfflineRecognizerConfig(
-                    featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                    modelConfig = OfflineModelConfig(
-                        senseVoice = OfflineSenseVoiceModelConfig(
-                            model = Models.file(ctx, Models.ASR).absolutePath,
-                            language = settings.language,
-                            useInverseTextNormalization = true,
-                        ),
-                        tokens = Models.file(ctx, Models.ASR_TOKENS).absolutePath,
-                        numThreads = settings.threads,
-                        provider = "cpu",
-                        debug = false,
+        fun makeRecognizer(lang: String) = OfflineRecognizer(
+            assetManager = null,
+            config = OfflineRecognizerConfig(
+                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                modelConfig = OfflineModelConfig(
+                    senseVoice = OfflineSenseVoiceModelConfig(
+                        model = Models.file(ctx, Models.ASR).absolutePath,
+                        language = lang,
+                        useInverseTextNormalization = true,
                     ),
+                    tokens = Models.file(ctx, Models.ASR_TOKENS).absolutePath,
+                    numThreads = settings.threads,
+                    provider = "cpu",
+                    debug = false,
                 ),
-            )
+            ),
+        )
+
+        // Ngôn ngữ dùng cho cả video. "" = đang tự nhận: nghe vài câu đầu, chọn ngôn ngữ chính
+        // rồi khóa lại cho cả video (tránh câu tiếng Anh ngắn bị nhận nhầm sang tiếng Nhật...).
+        var lockedLang = settings.language
+        Diag.step("Nạp SenseVoice (${settings.threads} luồng, ngôn ngữ='${lockedLang.ifEmpty { "tự nhận" }}')")
+        var recognizer = try {
+            makeRecognizer(lockedLang)
         } catch (e: Throwable) {
             vad.release()
             throw e
@@ -191,30 +197,59 @@ class Pipeline(
         Diag.step("Nạp model nghe OK")
         var firstAsr = true
         var firstChunk = true
+        // Âm thanh các câu nghe được trong lúc tự nhận, để nghe lại sau khi đã chốt ngôn ngữ.
+        val probe = ArrayList<Pair<Int, FloatArray>>()
+
+        fun recognize(samples: FloatArray): com.k2fsa.sherpa.onnx.OfflineRecognizerResult {
+            val t0 = now()
+            val stream = recognizer.createStream()
+            stream.acceptWaveform(samples, SAMPLE_RATE)
+            recognizer.decode(stream)
+            val r = recognizer.getResult(stream)
+            stream.release()
+            asrNanos += System.nanoTime() - t0
+            return r
+        }
+
+        fun lockLanguage() {
+            if (lockedLang.isNotEmpty()) return
+            val main = LanguageLock.choose(segments) ?: return
+            lockedLang = main
+            Diag.step("Ngôn ngữ chính: $main (${LanguageLock.summary(segments)}), áp dụng cho cả video")
+            recognizer.release()
+            recognizer = makeRecognizer(main)
+            for ((idx, samples) in probe) {
+                val text = recognize(samples).text.trim()
+                segments[idx] = segments[idx].copy(text = text, lang = main)
+            }
+            probe.clear()
+            segments.removeAll { LanguageLock.isEmptyText(it.text) }
+            AppState.update {
+                it.copy(segmentsFound = segments.size, recent = segments.takeLast(6), detectedLang = main)
+            }
+        }
 
         fun drainVad() {
             while (!vad.empty()) {
                 val seg = vad.front()
                 vad.pop()
                 if (firstAsr) Diag.step("Nhận lời câu đầu (${seg.samples.size} mẫu)")
-                val t0 = now()
-                val stream = recognizer.createStream()
-                stream.acceptWaveform(seg.samples, SAMPLE_RATE)
-                recognizer.decode(stream)
-                val r = recognizer.getResult(stream)
-                stream.release()
-                asrNanos += System.nanoTime() - t0
+                val r = recognize(seg.samples)
                 if (firstAsr) {
                     Diag.step("Câu đầu OK: lang=${r.lang} '${r.text.take(40)}'")
                     firstAsr = false
                 }
                 val text = r.text.trim()
-                if (text.isEmpty() || text.all { !it.isLetterOrDigit() }) continue
-                val lang = settings.language.ifEmpty { parseLang(r.lang) }
+                if (LanguageLock.isEmptyText(text)) continue
+                val lang = lockedLang.ifEmpty { parseLang(r.lang) }
                 val start = seg.start.toDouble() / SAMPLE_RATE
                 val end = start + seg.samples.size.toDouble() / SAMPLE_RATE
                 val s = Segment(segments.size, start, end, text, lang)
                 segments.add(s)
+                if (lockedLang.isEmpty()) {
+                    probe.add(segments.size - 1 to seg.samples)
+                    if (probe.size >= LanguageLock.PROBE_SEGMENTS) lockLanguage()
+                }
                 AppState.update {
                     it.copy(segmentsFound = segments.size, recent = (it.recent + s).takeLast(6))
                 }
@@ -249,6 +284,8 @@ class Pipeline(
             if (pending.isNotEmpty()) vad.acceptWaveform(pending)
             vad.flush()
             drainVad()
+            // Video ngắn chưa đủ số câu để chốt: chốt với những gì đã nghe được.
+            lockLanguage()
         } finally {
             vad.release()
             recognizer.release()

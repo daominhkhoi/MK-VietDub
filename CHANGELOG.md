@@ -3,6 +3,11 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 1.0.1
+- **Khóa ngôn ngữ cho cả video** khi để "Tự nhận": app nghe 10 câu đầu, chọn ngôn ngữ nói nhiều nhất (theo thời lượng) rồi dùng cho cả video; 10 câu đầu được nghe lại theo ngôn ngữ đã chốt. Hết cảnh video tiếng Anh có câu ngắn bị nhận nhầm sang tiếng Nhật (phản hồi khi test trên Poco X8 Pro).
+- Màn hình hiện "Ngôn ngữ chính của video".
+- Kiểm thử mới: chọn ngôn ngữ chính.
+
 ## 1.0.0 – bản chính thức đầu tiên
 Tính năng:
 - Tải video Facebook/TikTok (dán link hoặc Chia sẻ thẳng từ app TikTok/Facebook), lưu vào Thư viện.

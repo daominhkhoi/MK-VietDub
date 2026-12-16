@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mk.vietdub.engine.Downloader
 import com.mk.vietdub.engine.GoogleTranslate
+import com.mk.vietdub.engine.LanguageLock
 import com.mk.vietdub.engine.ModelStatus
 import com.mk.vietdub.engine.Models
 import com.mk.vietdub.engine.Segment
@@ -344,6 +345,11 @@ fun MainScreen() {
                     )
                 }
             }
+            Text(
+                "Tự nhận: app nghe ${LanguageLock.PROBE_SEGMENTS} câu đầu để biết ngôn ngữ chính rồi dùng cho cả video. " +
+                    "Biết trước ngôn ngữ thì chọn luôn sẽ chính xác hơn.",
+                fontSize = 12.sp, color = Color.Gray,
+            )
             Text("Âm lượng tiếng gốc khi thuyết minh: ${(volume * 100).roundToInt()}%")
             Slider(
                 value = volume,
@@ -472,6 +478,7 @@ fun MainScreen() {
                 val endMs = if (run.finishedAtMs > 0) run.finishedAtMs else nowMs
                 Text("Thời gian đã chạy: ${clock((endMs - run.startedAtMs) / 1000.0)}")
                 run.resumedFrom?.let { Text("Làm tiếp từ lần trước ($it)", fontSize = 13.sp, color = Color(0xFF2E7D32)) }
+                run.detectedLang?.let { Text("Ngôn ngữ chính của video: ${langName(it)}", fontSize = 13.sp) }
                 Text("Số câu nghe được: ${run.segmentsFound}" +
                     (if (run.translated > 0) " · đã dịch: ${run.translated}" else "") +
                     (if (run.spoken > 0) " · đã đọc: ${run.spoken}" else ""))
@@ -597,6 +604,15 @@ private fun SegmentRow(s: Segment) {
 }
 
 private fun mb(bytes: Long) = bytes / 1_000_000
+
+private fun langName(code: String) = when (code) {
+    "en" -> "tiếng Anh"
+    "ja" -> "tiếng Nhật"
+    "zh" -> "tiếng Trung"
+    "ko" -> "tiếng Hàn"
+    "yue" -> "tiếng Quảng Đông"
+    else -> code
+}
 
 private fun dateText(ms: Long): String = SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date(ms))
 
