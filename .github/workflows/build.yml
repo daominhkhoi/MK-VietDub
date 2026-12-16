@@ -123,3 +123,72 @@ jobs:
         with:
           name: test-reports
           path: app/build/reports/tests/
+
+  # Kiểm thử trọn quy trình trên máy ảo Android (x86_64, Android 15).
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Chấp nhận giấy phép Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+
+      - name: Tải thư viện sherpa-onnx (AAR)
+        run: |
+          mkdir -p app/libs
+          V="$SHERPA_ONNX_VERSION"
+          curl -fL --retry 3 -o app/libs/sherpa-onnx.aar \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$V/sherpa-onnx-$V.aar" \
+          || curl -fL --retry 3 -o app/libs/sherpa-onnx.aar \
+            "https://huggingface.co/csukuangfj2/sherpa-onnx-libs/resolve/main/android/aar/sherpa-onnx-$V.aar"
+
+      - name: Tạo video mẫu có lời nói tiếng Anh
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          curl -fL --retry 3 -o en.wav \
+            "https://huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17/resolve/main/test_wavs/en.wav"
+          mkdir -p app/src/androidTest/assets
+          ffmpeg -hide_banner -loglevel error -y \
+            -f lavfi -i "testsrc2=size=640x360:rate=25:duration=20" \
+            -i en.wav -filter_complex "[1:a]adelay=1000|1000,apad,atrim=0:20[a]" \
+            -map 0:v -map "[a]" -c:v libx264 -pix_fmt yuv420p -c:a aac -ar 44100 -ac 2 \
+            app/src/androidTest/assets/sample.mp4
+          ls -lh app/src/androidTest/assets/
+
+      - name: Bật KVM cho máy ảo
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Chạy kiểm thử trên máy ảo
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          ram-size: 4096M
+          disk-size: 8G
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          disable-animations: true
+          script: |
+            ./gradlew --no-daemon connectedDebugAndroidTest -PversionCode=${{ github.run_number }} || (adb logcat -d > logcat.txt; adb logcat -d -s MkTest:I AndroidRuntime:E TestRunner:* MkVietDub:* | tail -400; exit 1)
+            adb logcat -d -s MkTest:I | tail -300
+
+      - name: Lưu kết quả kiểm thử
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-results
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+            logcat*.txt

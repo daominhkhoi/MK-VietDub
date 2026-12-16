@@ -26,6 +26,7 @@ android {
         targetSdk = 36
         versionCode = ciVersionCode
         versionName = appVersionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Chỉ giữ thư viện cho chip 64-bit (Poco X8 Pro) để APK nhẹ.
         ndk {
@@ -45,6 +46,12 @@ android {
     }
 
     buildTypes {
+        debug {
+            // Bản debug chạy được trên máy ảo x86_64 (kiểm thử tự động trong CI).
+            ndk {
+                abiFilters += "x86_64"
+            }
+        }
         release {
             isMinifyEnabled = false
             signingConfig = if (hasReleaseKey) {
@@ -109,4 +116,8 @@ dependencies {
     implementation("org.apache.commons:commons-compress:1.27.1")
 
     testImplementation("junit:junit:4.13.2")
+
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test:core:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
 }

@@ -3,6 +3,13 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 0.5.0
+- **Kiểm thử tự động trên máy ảo Android** (x86_64, Android 15) mỗi lần đẩy code:
+  - Chạy trọn quy trình trên video mẫu có lời nói tiếng Anh: nghe → dịch → đọc thuyết minh → ghép video.
+  - Kiểm tra riêng bước ghép video (trộn tiếng, mã hóa AAC, ghép hình).
+  - Kiểm tra bộ tải yt-dlp khởi động được.
+- Bản debug có thêm thư viện x86_64 để chạy trên máy ảo (bản phát hành vẫn chỉ arm64).
+
 ## 0.4.0
 - **Tải video Facebook/TikTok** bằng yt-dlp chạy trên máy: dán link, hoặc bấm Chia sẻ trong app TikTok/Facebook rồi chọn MK VietDub (app tự tải ngay).
 - Tùy chọn "Tải xong thì thuyết minh luôn" (mặc định bật).
