@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.update
 enum class Stage(val label: String) {
     IDLE("Chưa chạy"),
     PREPARING("Đang chuẩn bị"),
+    DOWNLOADING("Đang tải video"),
     LISTENING("Bước 1/4: Đang nghe lời thoại"),
     LOADING_MT("Đang chuẩn bị Google Dịch"),
     TRANSLATING("Bước 2/4: Đang dịch sang tiếng Việt"),
@@ -53,11 +54,14 @@ data class RunState(
     /** content:// của video thuyết minh (để mở xem), nếu có. */
     val videoUri: String? = null,
     val spoken: Int = 0,
+    /** Video vừa tải về (content://), để màn hình chọn sẵn. */
+    val downloadedUri: String? = null,
+    val downloadLine: String = "",
     val error: String? = null,
 ) {
     val running: Boolean
         get() = stage in setOf(
-            Stage.PREPARING, Stage.LISTENING, Stage.LOADING_MT, Stage.TRANSLATING,
+            Stage.PREPARING, Stage.DOWNLOADING, Stage.LISTENING, Stage.LOADING_MT, Stage.TRANSLATING,
             Stage.SPEAKING, Stage.RENDERING, Stage.SAVING,
         )
 }

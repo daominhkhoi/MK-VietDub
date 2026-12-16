@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.mk.vietdub.engine.Downloader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -39,6 +40,7 @@ class PipelineService : Service() {
     private var job: Job? = null
     private var notifyJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    @Volatile private var stopRequested = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -46,7 +48,10 @@ class PipelineService : Service() {
         Diag.step("Service nhận lệnh: ${intent?.action}")
         when (intent?.action) {
             ACTION_START -> start(intent)
+            ACTION_DOWNLOAD -> start(intent)
             ACTION_STOP -> {
+                stopRequested = true
+                Downloader.cancel()
                 if (job?.isActive == true) job?.cancel() else stopSelf()
             }
         }
@@ -55,8 +60,13 @@ class PipelineService : Service() {
 
     private fun start(intent: Intent) {
         if (job?.isActive == true) return
-        val uri = intent.getParcelableExtraCompat(EXTRA_URI) ?: return
-        val name = intent.getStringExtra(EXTRA_NAME) ?: "video"
+        stopRequested = false
+        val isDownload = intent.action == ACTION_DOWNLOAD
+        val url = intent.getStringExtra(EXTRA_URL)
+        val autoDub = intent.getBooleanExtra(EXTRA_AUTO_DUB, true)
+        val startUri = if (isDownload) null else (intent.getParcelableExtraCompat(EXTRA_URI) ?: return)
+        if (isDownload && url.isNullOrBlank()) return
+        val name = intent.getStringExtra(EXTRA_NAME) ?: if (isDownload) url!! else "video"
         val settings = RunSettings(
             threads = intent.getIntExtra(EXTRA_THREADS, 4),
             language = intent.getStringExtra(EXTRA_LANG) ?: "",
@@ -108,11 +118,46 @@ class PipelineService : Service() {
 
         job = scope.launch {
             try {
-                Pipeline(this@PipelineService, uri, name, settings).run()
+                var uri = startUri
+                var videoName = name
+                if (isDownload) {
+                    AppState.update { it.copy(stage = Stage.DOWNLOADING, progress = 0f) }
+                    Diag.step("Chuẩn bị bộ tải yt-dlp")
+                    Downloader.init(this@PipelineService)
+                    val upd = runCatching { Downloader.updateIfStale(this@PipelineService) }
+                    Diag.step("Cập nhật yt-dlp: ${upd.getOrElse { "lỗi ${it.message}" }}")
+                    Diag.step("Tải: $url")
+                    var lastUi = 0L
+                    val res = Downloader.download(this@PipelineService, url!!) { p, line ->
+                        val t = System.currentTimeMillis()
+                        if (t - lastUi > 400) {
+                            lastUi = t
+                            AppState.update { it.copy(progress = p, downloadLine = line.take(120)) }
+                        }
+                    }
+                    Diag.step("Tải xong: ${res.displayPath}")
+                    uri = res.uri
+                    videoName = res.displayName
+                    AppState.update {
+                        it.copy(videoName = videoName, downloadedUri = res.uri.toString(), outputs = listOf(res.displayPath))
+                    }
+                    if (!autoDub) {
+                        AppState.update {
+                            it.copy(stage = Stage.DONE, progress = 1f, finishedAtMs = System.currentTimeMillis())
+                        }
+                        return@launch
+                    }
+                }
+                Pipeline(this@PipelineService, uri!!, videoName, settings).run()
             } catch (e: CancellationException) {
                 Diag.step("Người dùng dừng")
                 AppState.update { it.copy(stage = Stage.CANCELLED, finishedAtMs = System.currentTimeMillis()) }
             } catch (e: Throwable) {
+                if (stopRequested) {
+                    Diag.step("Người dùng dừng (${e.javaClass.simpleName})")
+                    AppState.update { it.copy(stage = Stage.CANCELLED, finishedAtMs = System.currentTimeMillis()) }
+                    return@launch
+                }
                 Diag.step("Pipeline lỗi: ${e.javaClass.name}: ${e.message}")
                 AppState.update {
                     it.copy(
@@ -166,6 +211,7 @@ class PipelineService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val detail = when (state.stage) {
+            Stage.DOWNLOADING -> "${(state.progress * 100).toInt()}%"
             Stage.LISTENING -> "Đã nghe ${state.segmentsFound} câu"
             Stage.TRANSLATING -> "Đã dịch ${state.translated}/${state.segmentsFound} câu"
             else -> state.videoName
@@ -184,7 +230,11 @@ class PipelineService : Service() {
 
     private fun doneNotification(state: RunState): Notification {
         val text = when (state.stage) {
-            Stage.DONE -> "Đã xong ${state.videoName}. Phụ đề nằm trong Download/MK-VietDub."
+            Stage.DONE -> if (state.report != null) {
+                "Đã xong ${state.videoName}. Video thuyết minh nằm trong Movies/MK-VietDub."
+            } else {
+                "Đã tải xong ${state.videoName} (Movies/MK-VietDub)."
+            }
             Stage.CANCELLED -> "Đã dừng xử lý ${state.videoName}."
             Stage.ERROR -> "Lỗi: ${state.error}"
             else -> state.stage.label
@@ -212,6 +262,9 @@ class PipelineService : Service() {
     companion object {
         const val ACTION_START = "com.mk.vietdub.START"
         const val ACTION_STOP = "com.mk.vietdub.STOP"
+        const val ACTION_DOWNLOAD = "com.mk.vietdub.DOWNLOAD"
+        const val EXTRA_URL = "url"
+        const val EXTRA_AUTO_DUB = "auto_dub"
         const val EXTRA_URI = "uri"
         const val EXTRA_NAME = "name"
         const val EXTRA_THREADS = "threads"
@@ -230,6 +283,16 @@ class PipelineService : Service() {
                 .putExtra(EXTRA_LANG, settings.language)
             // Gọi startService (app đang mở nên được phép); service tự chuyển sang chạy ngầm.
             // Nếu chuyển không được thì báo lỗi thay vì làm văng app.
+            ctx.startService(i)
+        }
+
+        fun download(ctx: Context, url: String, autoDub: Boolean, settings: RunSettings) {
+            val i = Intent(ctx, PipelineService::class.java)
+                .setAction(ACTION_DOWNLOAD)
+                .putExtra(EXTRA_URL, url)
+                .putExtra(EXTRA_AUTO_DUB, autoDub)
+                .putExtra(EXTRA_THREADS, settings.threads)
+                .putExtra(EXTRA_LANG, settings.language)
             ctx.startService(i)
         }
 

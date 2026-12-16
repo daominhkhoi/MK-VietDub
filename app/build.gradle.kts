@@ -71,6 +71,8 @@ android {
     packaging {
         jniLibs {
             pickFirsts += "**/libc++_shared.so"
+            // yt-dlp (Python) và ffmpeg cần được giải nén ra thư mục thư viện của app.
+            useLegacyPackaging = true
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -98,6 +100,10 @@ dependencies {
 
     // Google Dịch offline (cùng model với chế độ offline của app Google Dịch).
     implementation("com.google.mlkit:translate:17.0.3")
+
+    // Tải video Facebook/TikTok bằng yt-dlp (kèm Python và ffmpeg)
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
 
     // Giải nén gói giọng đọc .tar.bz2
     implementation("org.apache.commons:commons-compress:1.27.1")

@@ -3,6 +3,13 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 0.4.0
+- **Tải video Facebook/TikTok** bằng yt-dlp chạy trên máy: dán link, hoặc bấm Chia sẻ trong app TikTok/Facebook rồi chọn MK VietDub (app tự tải ngay).
+- Tùy chọn "Tải xong thì thuyết minh luôn" (mặc định bật).
+- Video tải về được lưu vào Thư viện (Movies/MK-VietDub) và được chọn sẵn để thuyết minh.
+- Bộ tải yt-dlp tự cập nhật tối đa 1 lần/ngày vì Facebook/TikTok hay đổi cách chặn tải.
+- Nút Dừng trên thanh thông báo dừng được cả lúc đang tải.
+
 ## 0.3.0
 - **Thuyết minh tiếng Việt**: đọc bản dịch bằng giọng Piper (vi_VN vais1000) chạy ngay trên máy, có đọc số và ngày tháng.
 - Câu đọc dài hơn khoảng trống thì đọc nhanh hơn (tối đa 1,5 lần); nếu vẫn dài thì lấn sang khoảng lặng phía sau, không đè lên câu khác.

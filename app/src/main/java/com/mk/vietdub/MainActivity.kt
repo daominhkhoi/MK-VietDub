@@ -31,11 +31,13 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
@@ -48,12 +50,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mk.vietdub.engine.Downloader
 import com.mk.vietdub.engine.GoogleTranslate
 import com.mk.vietdub.engine.ModelStatus
 import com.mk.vietdub.engine.Models
@@ -61,13 +65,20 @@ import com.mk.vietdub.engine.Segment
 import com.mk.vietdub.engine.Srt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
 
+/** Link được chia sẻ vào app (từ TikTok, Facebook...), chờ màn hình xử lý. */
+object SharedLink {
+    val pending = MutableStateFlow<String?>(null)
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleShare(intent)
         enableEdgeToEdge()
         setContent {
             MaterialTheme(
@@ -79,6 +90,21 @@ class MainActivity : ComponentActivity() {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     MainScreen()
                 }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleShare(intent)
+    }
+
+    private fun handleShare(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEND) {
+            val url = Downloader.extractUrl(intent.getStringExtra(Intent.EXTRA_TEXT))
+            if (url != null) {
+                Diag.step("Nhận link chia sẻ: $url")
+                SharedLink.pending.value = url
             }
         }
     }
@@ -104,6 +130,9 @@ fun MainScreen() {
     var batteryOk by remember { mutableStateOf(isIgnoringBattery(ctx)) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var crashReport by remember { mutableStateOf(Diag.pendingReport(ctx)) }
+    var linkText by remember { mutableStateOf("") }
+    var autoDub by remember { mutableStateOf(prefs.getBoolean("auto_dub", true)) }
+    val shared by SharedLink.pending.collectAsState()
     val diagLog by Diag.log.collectAsState()
 
     // Dọn model dịch cũ (HY-MT, ~1,1 GB) của bản thử trước.
@@ -143,6 +172,32 @@ fun MainScreen() {
 
     val googleMissing = googleLangs?.let { GoogleTranslate.missing(it) }
     val modelsReady = modelStatus.values.all { it is ModelStatus.Ready } && googleMissing?.isEmpty() == true
+
+    fun startDownload(url: String) {
+        Diag.step("Bấm Tải video: $url")
+        AppState.reset(url)
+        if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        PipelineService.download(
+            ctx, url, autoDub && modelsReady,
+            RunSettings(threads = threads, language = language),
+        )
+    }
+
+    // Link được chia sẻ vào app: điền sẵn và tự tải.
+    LaunchedEffect(shared) {
+        val url = shared ?: return@LaunchedEffect
+        SharedLink.pending.value = null
+        linkText = url
+        if (!AppState.run.value.running) startDownload(url)
+    }
+
+    // Video vừa tải về: chọn sẵn để thuyết minh.
+    LaunchedEffect(run.downloadedUri) {
+        val u = run.downloadedUri ?: return@LaunchedEffect
+        videoUri = Uri.parse(u)
+        videoName = run.videoName
+        prefs.edit().putString("video_uri", u).putString("video_name", videoName).apply()
+    }
 
     Column(
         modifier = Modifier
@@ -262,8 +317,52 @@ fun MainScreen() {
             }
         }
 
-        // ---------- 4. Video ----------
-        Section("4. Chọn video và chạy") {
+        // ---------- Tải video từ link ----------
+        Section("4. Tải video Facebook / TikTok") {
+            Text(
+                "Dán link, hoặc trong app TikTok/Facebook bấm Chia sẻ → chọn MK VietDub.",
+                fontSize = 13.sp, color = Color.Gray,
+            )
+            OutlinedTextField(
+                value = linkText,
+                onValueChange = { linkText = it },
+                label = { Text("Link video") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !run.running,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = autoDub,
+                    onCheckedChange = { autoDub = it; prefs.edit().putBoolean("auto_dub", it).apply() },
+                    enabled = !run.running,
+                )
+                Text("Tải xong thì thuyết minh luôn", fontSize = 14.sp)
+            }
+            if (autoDub && !modelsReady) {
+                Text("Chưa tải xong model nên chỉ tải video, chưa thuyết minh.", fontSize = 12.sp, color = Color.Gray)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    enabled = !run.running,
+                    onClick = {
+                        val clip = ctx.getSystemService(ClipboardManager::class.java).primaryClip
+                        val text = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString()
+                        Downloader.extractUrl(text)?.let { linkText = it }
+                    },
+                ) { Text("Dán link") }
+                Button(
+                    enabled = !run.running && Downloader.extractUrl(linkText) != null,
+                    onClick = { Downloader.extractUrl(linkText)?.let { startDownload(it) } },
+                ) { Text("Tải về") }
+            }
+            if (run.stage == Stage.DOWNLOADING && run.downloadLine.isNotBlank()) {
+                Text(run.downloadLine, fontSize = 11.sp, color = Color.Gray)
+            }
+        }
+
+        // ---------- 5. Video ----------
+        Section("5. Thuyết minh video có sẵn trong máy") {
             OutlinedButton(onClick = { pickVideo.launch(arrayOf("video/*", "audio/*")) }, enabled = !run.running) {
                 Text("Chọn video")
             }
