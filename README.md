@@ -70,3 +70,9 @@ Màn hình chính chỉ có một thẻ **Thuyết minh video**:
 | SenseVoice int8 | huggingface.co/csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17 |
 | Giọng Piper vi_VN vais1000, lexicon-vi, vietnamese-tn | sherpa-onnx releases (tts-models) |
 | Google Dịch offline (vi, ja, zh) | ML Kit tự tải |
+
+## Cập nhật trong ứng dụng
+
+Repo private cần [fine-grained token của GitHub](https://github.com/settings/personal-access-tokens/new). Chọn chủ sở hữu `daominhkhoi`, chỉ chọn repo `MK-VietDub`, và cấp **Contents: Read-only**. Dán token vào mục **Cập nhật ứng dụng**, bấm **Kiểm tra cập nhật** rồi bấm **Cập nhật** nếu có bản mới. Token chỉ dùng trong phiên mở màn hình.
+
+Lần đầu cập nhật, Android có thể yêu cầu cho phép MK VietDub cài ứng dụng từ nguồn này. Quay lại app, bấm **Cập nhật** và xác nhận cài đặt. Sau khi cài xong, app tự dọn APK mà nó đã tải. APK tải thủ công trong trình duyệt vẫn nằm trong thư mục Tải xuống.

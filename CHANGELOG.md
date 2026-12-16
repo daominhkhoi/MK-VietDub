@@ -3,6 +3,10 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 1.2.0
+- Thay mục sao chép báo lỗi bằng kiểm tra và cài đặt bản mới từ GitHub Releases.
+- APK cập nhật lưu tạm trong app và được dọn sau khi cài thành công.
+
 ## 1.1.1
 - Bỏ mục **Video đã làm**. Kết quả vẫn lưu vào Thư viện của điện thoại.
 - Link TikTok/Facebook chỉ tải video về máy. Dùng **Bắt đầu thuyết minh** để thuyết minh video đã chọn.
