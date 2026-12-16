@@ -3,6 +3,12 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 1.0.2
+- **Giao diện gọn lại**: màn hình chính chỉ còn thẻ **Thuyết minh video** (dán link → "Tải & thuyết minh" / "Chỉ tải", hoặc "Chọn video trong máy"), tiến độ, và danh sách **Video đã làm**.
+- Thẻ **Chuẩn bị lần đầu** (tải dữ liệu, cho phép chạy ngầm) tự ẩn khi đã xong.
+- Cài đặt (ngôn ngữ, âm lượng tiếng gốc, tốc độ đọc) chuyển vào nút **Cài đặt** góc trên. Bỏ chọn số luồng CPU (dùng 4).
+- Bỏ khỏi màn hình: danh sách câu vừa dịch, báo cáo thời gian, nhật ký, chi tiết từng model, hướng dẫn. Hướng dẫn xem ở README trên GitHub; báo cáo thời gian vẫn lưu file `.bao-cao.txt`.
+
 ## 1.0.1
 - **Khóa ngôn ngữ cho cả video** khi để "Tự nhận": app nghe 10 câu đầu, chọn ngôn ngữ nói nhiều nhất (theo thời lượng) rồi dùng cho cả video; 10 câu đầu được nghe lại theo ngôn ngữ đã chốt. Hết cảnh video tiếng Anh có câu ngắn bị nhận nhầm sang tiếng Nhật (phản hồi khi test trên Poco X8 Pro).
 - Màn hình hiện "Ngôn ngữ chính của video".

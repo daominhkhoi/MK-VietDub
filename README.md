@@ -10,15 +10,18 @@ App Android cá nhân: **tải video Facebook/TikTok** và **thuyết minh tiế
 
 ## Dùng lần đầu
 
-1. **Tải model** (mục 1, khoảng 420 MB, nên dùng Wi-Fi): nghe lời thoại, giọng đọc tiếng Việt và gói Google Dịch offline. Có thể thoát app, máy vẫn tải tiếp.
-2. **Cho phép chạy ngầm** (mục 2). Trên máy Xiaomi/Poco nên vào thêm: Cài đặt > Ứng dụng > MK VietDub > Tiết kiệm pin > **Không hạn chế**.
+Mở app, thẻ **Chuẩn bị lần đầu** hiện ra:
+1. Bấm **Tải dữ liệu** (khoảng 420 MB, nên dùng Wi-Fi): nghe lời thoại, giọng đọc tiếng Việt và gói Google Dịch offline. Có thể thoát app, máy vẫn tải tiếp. Tải xong thẻ này tự ẩn.
+2. Bấm **Cho phép chạy ngầm**. Trên máy Xiaomi/Poco nên vào thêm: Cài đặt > Ứng dụng > MK VietDub > Tiết kiệm pin > **Không hạn chế**.
 
 ## Cách dùng
 
-- **Video TikTok/Facebook:** trong app TikTok/Facebook bấm **Chia sẻ → MK VietDub** (app tự tải), hoặc dán link vào mục 4. Nếu bật "Tải xong thì thuyết minh luôn", app làm tiếp phần thuyết minh.
-- **Video có sẵn trong máy:** chọn ở mục 5 rồi bấm **Bắt đầu**.
-- Có thể tắt màn hình; tiến độ hiện trên thanh thông báo, bấm **Dừng** ở đó để dừng.
-- Bị ngắt giữa chừng (tắt app, hết pin…)? Mở lại, chọn đúng video, bấm Bắt đầu: app **làm tiếp** từ chỗ dở.
+Màn hình chính chỉ có một thẻ **Thuyết minh video**:
+- **Video TikTok/Facebook:** trong app TikTok/Facebook bấm **Chia sẻ → MK VietDub** (app tự tải và thuyết minh luôn), hoặc dán link rồi bấm **Tải & thuyết minh**. Chỉ muốn lưu video thì bấm **Chỉ tải**.
+- **Video có sẵn trong máy:** bấm **Chọn video trong máy**, rồi **Bắt đầu thuyết minh**.
+- Có thể tắt màn hình; tiến độ hiện trong app và trên thanh thông báo. Bấm **Dừng** để dừng.
+- Bị ngắt giữa chừng (tắt app, hết pin…)? Mở lại, chọn đúng video, bấm **Bắt đầu thuyết minh**: app **làm tiếp** từ chỗ dở (hoặc bấm **Làm lại từ đầu**).
+- Xong thì bấm **Xem video** / **Chia sẻ**. Các video đã làm nằm trong danh sách **Video đã làm**.
 
 ## Kết quả
 
@@ -29,17 +32,17 @@ App Android cá nhân: **tải video Facebook/TikTok** và **thuyết minh tiế
 | Phụ đề tiếng Việt `.vi.srt` và song ngữ `.song-ngu.srt` | `Download/MK-VietDub` |
 | Báo cáo thời gian `.bao-cao.txt` | `Download/MK-VietDub` |
 
-## Cài đặt trong app
+## Cài đặt (nút **Cài đặt** góc trên)
 
-- **Ngôn ngữ trong video:** Tự nhận / Anh / Nhật / Trung.
+- **Ngôn ngữ của video:** Tự nhận / Anh / Nhật / Trung. "Tự nhận" nghe 10 câu đầu rồi khóa ngôn ngữ đó cho cả video.
 - **Âm lượng tiếng gốc** khi thuyết minh: 0–100% (mặc định 30%).
 - **Tốc độ đọc:** Chậm / Vừa / Nhanh / Rất nhanh. Câu dài hơn khoảng trống còn được đọc nhanh thêm (tối đa 1,5 lần).
-- **Số luồng CPU:** nhiều hơn thường nhanh hơn nhưng máy nóng hơn.
+- App dùng 4 luồng CPU.
 
 ## Gặp lỗi
 
-- App báo **Lỗi**: bấm "Sao chép lỗi + nhật ký" và gửi cho người phát triển.
-- App **văng**: mở lại, mục "Lần trước app bị tắt bất thường" ở đầu màn hình có nút **Sao chép**.
+- App báo **lỗi**: bấm **Sao chép báo lỗi** rồi gửi cho người phát triển.
+- App **văng**: mở lại, dòng "App vừa bị tắt bất thường" ở đầu màn hình có nút **Sao chép báo lỗi**.
 - Facebook chỉ tải được **video công khai**.
 
 ## Cách hoạt động
