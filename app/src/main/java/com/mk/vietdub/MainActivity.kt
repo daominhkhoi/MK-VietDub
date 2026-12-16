@@ -2,6 +2,8 @@ package com.mk.vietdub
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -25,6 +27,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -94,6 +97,8 @@ fun MainScreen() {
     var language by remember { mutableStateOf(prefs.getString("lang", "") ?: "") }
     var batteryOk by remember { mutableStateOf(isIgnoringBattery(ctx)) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var crashReport by remember { mutableStateOf(Diag.pendingReport(ctx)) }
+    val diagLog by Diag.log.collectAsState()
 
     // Cập nhật trạng thái tải model + đồng hồ mỗi giây.
     LaunchedEffect(Unit) {
@@ -133,7 +138,27 @@ fun MainScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("MK VietDub", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-        Text("Bản thử: đo tốc độ nghe + dịch ngay trên điện thoại", color = Color.Gray)
+        Text("Bản thử ${appVersion(ctx)}: đo tốc độ nghe + dịch ngay trên điện thoại", color = Color.Gray)
+
+        // ---------- Báo lỗi lần trước ----------
+        crashReport?.let { report ->
+            Section("Lần trước app bị tắt bất thường") {
+                Text(
+                    "Bấm Sao chép rồi dán gửi cho Claude để tìm nguyên nhân.",
+                    fontSize = 13.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { copyText(ctx, report) }) { Text("Sao chép") }
+                    OutlinedButton(onClick = {
+                        Diag.clearReport(ctx)
+                        crashReport = null
+                    }) { Text("Ẩn đi") }
+                }
+                SelectionContainer {
+                    Text(report.take(4000), fontSize = 11.sp, lineHeight = 14.sp)
+                }
+            }
+        }
 
         // ---------- 1. Model ----------
         Section("1. Tải model (khoảng 1,4 GB, chỉ tải 1 lần)") {
@@ -222,6 +247,8 @@ fun MainScreen() {
                 Button(
                     enabled = modelsReady && videoUri != null && !run.running,
                     onClick = {
+                        Diag.step("Bấm Bắt đầu: $videoName")
+                        AppState.reset(videoName)
                         if (Build.VERSION.SDK_INT >= 33) {
                             notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                         }
@@ -248,10 +275,24 @@ fun MainScreen() {
                 Text("Thời gian đã chạy: ${clock((endMs - run.startedAtMs) / 1000.0)}")
                 Text("Số câu nghe được: ${run.segmentsFound}" +
                     if (run.translated > 0) " · đã dịch: ${run.translated}" else "")
-                run.error?.let { Text("Lỗi: $it", color = MaterialTheme.colorScheme.error) }
+                run.error?.let {
+                    Text("Lỗi: $it", color = MaterialTheme.colorScheme.error)
+                    OutlinedButton(onClick = { copyText(ctx, "Lỗi: $it\n\n" + diagLog.joinToString("\n")) }) {
+                        Text("Sao chép lỗi + nhật ký")
+                    }
+                }
                 if (run.recent.isNotEmpty()) {
                     HorizontalDivider()
                     for (s in run.recent) SegmentRow(s)
+                }
+            }
+        }
+
+        // ---------- Nhật ký ----------
+        if (diagLog.isNotEmpty()) {
+            Section("Nhật ký các bước") {
+                SelectionContainer {
+                    Text(diagLog.takeLast(15).joinToString("\n"), fontSize = 11.sp, lineHeight = 14.sp)
                 }
             }
         }
@@ -305,6 +346,15 @@ private fun SegmentRow(s: Segment) {
 }
 
 private fun mb(bytes: Long) = bytes / 1_000_000
+
+private fun copyText(ctx: android.content.Context, text: String) {
+    ctx.getSystemService(ClipboardManager::class.java)
+        .setPrimaryClip(ClipData.newPlainText("MK VietDub", text))
+}
+
+private fun appVersion(ctx: android.content.Context): String = runCatching {
+    ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: ""
+}.getOrDefault("")
 
 private fun fmt(x: Double) = String.format(Locale.US, "%.1f", x)
 

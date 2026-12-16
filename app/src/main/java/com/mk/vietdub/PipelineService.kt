@@ -14,8 +14,8 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,7 +31,11 @@ import kotlinx.coroutines.launch
  */
 class PipelineService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val crashGuard = CoroutineExceptionHandler { _, e ->
+        Diag.step("LỖI không bắt được: ${e.javaClass.name}: ${e.message}")
+        AppState.update { it.copy(stage = Stage.ERROR, error = "${e.javaClass.simpleName}: ${e.message}") }
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + crashGuard)
     private var job: Job? = null
     private var notifyJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -39,6 +43,7 @@ class PipelineService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        Diag.step("Service nhận lệnh: ${intent?.action}")
         when (intent?.action) {
             ACTION_START -> start(intent)
             ACTION_STOP -> {
@@ -65,11 +70,26 @@ class PipelineService : Service() {
             Build.VERSION.SDK_INT >= 29 -> ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             else -> 0
         }
-        ServiceCompat.startForeground(this, NOTIF_PROGRESS, progressNotification(AppState.run.value), type)
+        Diag.step("Gọi startForeground (SDK ${Build.VERSION.SDK_INT}, type=$type)")
+        try {
+            ServiceCompat.startForeground(this, NOTIF_PROGRESS, progressNotification(AppState.run.value), type)
+        } catch (e: Throwable) {
+            Diag.step("startForeground LỖI: ${e.javaClass.name}: ${e.message}")
+            AppState.update {
+                it.copy(stage = Stage.ERROR, error = "Không chạy ngầm được: ${e.javaClass.simpleName}: ${e.message}")
+            }
+            stopSelf()
+            return
+        }
+        Diag.step("startForeground OK")
 
-        wakeLock = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MKVietDub:pipeline")
-            .apply { acquire(6 * 60 * 60 * 1000L) }
+        try {
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "MKVietDub:pipeline")
+                .apply { acquire(6 * 60 * 60 * 1000L) }
+        } catch (e: Throwable) {
+            Diag.step("WakeLock lỗi (bỏ qua): ${e.message}")
+        }
 
         notifyJob = scope.launch {
             val nm = getSystemService(NotificationManager::class.java)
@@ -84,8 +104,10 @@ class PipelineService : Service() {
             try {
                 Pipeline(this@PipelineService, uri, name, settings).run()
             } catch (e: CancellationException) {
+                Diag.step("Người dùng dừng")
                 AppState.update { it.copy(stage = Stage.CANCELLED, finishedAtMs = System.currentTimeMillis()) }
             } catch (e: Throwable) {
+                Diag.step("Pipeline lỗi: ${e.javaClass.name}: ${e.message}")
                 AppState.update {
                     it.copy(
                         stage = Stage.ERROR,
@@ -94,7 +116,12 @@ class PipelineService : Service() {
                     )
                 }
             } finally {
-                finish()
+                try {
+                    finish()
+                } catch (e: Throwable) {
+                    Diag.step("finish lỗi: ${e.javaClass.name}: ${e.message}")
+                    stopSelf()
+                }
             }
         }
     }
@@ -197,7 +224,9 @@ class PipelineService : Service() {
                 .putExtra(EXTRA_THREADS, settings.threads)
                 .putExtra(EXTRA_CONTEXT, settings.useContext)
                 .putExtra(EXTRA_LANG, settings.language)
-            ContextCompat.startForegroundService(ctx, i)
+            // Gọi startService (app đang mở nên được phép); service tự chuyển sang chạy ngầm.
+            // Nếu chuyển không được thì báo lỗi thay vì làm văng app.
+            ctx.startService(i)
         }
 
         fun stop(ctx: Context) {

@@ -44,6 +44,7 @@ class Pipeline(
 
         // ---------------- Bước 1: nghe lời thoại ----------------
         AppState.update { it.copy(stage = Stage.LISTENING, progress = 0f) }
+        Diag.step("Nạp VAD")
         val listenStart = now()
         var asrNanos = 0L
         var videoSec: Double
@@ -64,6 +65,7 @@ class Pipeline(
                 provider = "cpu",
             ),
         )
+        Diag.step("Nạp SenseVoice (${settings.threads} luồng, ngôn ngữ='${settings.language}')")
         val recognizer = OfflineRecognizer(
             assetManager = null,
             config = OfflineRecognizerConfig(
@@ -82,10 +84,15 @@ class Pipeline(
             ),
         )
 
+        Diag.step("Nạp model nghe OK")
+        var firstAsr = true
+        var firstChunk = true
+
         fun drainVad() {
             while (!vad.empty()) {
                 val seg = vad.front()
                 vad.pop()
+                if (firstAsr) Diag.step("Nhận lời câu đầu (${seg.samples.size} mẫu)")
                 val t0 = now()
                 val stream = recognizer.createStream()
                 stream.acceptWaveform(seg.samples, SAMPLE_RATE)
@@ -94,6 +101,10 @@ class Pipeline(
                 stream.release()
                 asrNanos += System.nanoTime() - t0
 
+                if (firstAsr) {
+                    Diag.step("Câu đầu OK: lang=${r.lang} '${r.text.take(40)}'")
+                    firstAsr = false
+                }
                 val text = r.text.trim()
                 if (text.isEmpty() || text.all { !it.isLetterOrDigit() }) continue
                 val lang = settings.language.ifEmpty { parseLang(r.lang) }
@@ -107,11 +118,16 @@ class Pipeline(
             }
         }
 
+        Diag.step("Mở video")
         val decoder = AudioDecoder(ctx, uri)
         try {
             var pending = FloatArray(0)
             decoder.decode(
                 onChunk = { chunk ->
+                    if (firstChunk) {
+                        Diag.step("Giải mã âm thanh OK, khúc đầu ${chunk.size} mẫu")
+                        firstChunk = false
+                    }
                     val merged = FloatArray(pending.size + chunk.size)
                     System.arraycopy(pending, 0, merged, 0, pending.size)
                     System.arraycopy(chunk, 0, merged, pending.size, chunk.size)
@@ -135,6 +151,7 @@ class Pipeline(
             recognizer.release()
         }
         videoSec = decoder.durationUs / 1e6
+        Diag.step("Nghe xong: ${segments.size} câu")
         val listenSec = secs(listenStart)
         AppState.update { it.copy(videoDurationSec = videoSec, progress = 1f) }
 
@@ -145,9 +162,11 @@ class Pipeline(
         // ---------------- Bước 2: dịch ----------------
         AppState.update { it.copy(stage = Stage.LOADING_MT, progress = 0f, recent = emptyList()) }
         val loadStart = now()
+        Diag.step("Nạp thư viện + model dịch (${settings.threads} luồng)")
         val model = LlamaBridge.load(Models.file(ctx, Models.MT).absolutePath, settings.threads)
         val loadMtSec = secs(loadStart)
         val systemInfo = runCatching { LlamaBridge.systemInfo() }.getOrDefault("")
+        Diag.step("Nạp model dịch OK")
 
         AppState.update { it.copy(stage = Stage.TRANSLATING, translated = 0) }
         val translateStart = now()
@@ -165,7 +184,9 @@ class Pipeline(
                 if (i == 0 || (i == 1 && settings.useContext)) {
                     samplePrompt = model.format(prompt)
                 }
+                if (i == 0) Diag.step("Dịch câu đầu")
                 val raw = model.generate(prompt, Translator.maxTokensFor(seg.text))
+                if (i == 0) Diag.step("Dịch câu đầu OK: '${raw.take(40)}'")
                 val vi = Translator.clean(raw).ifBlank { "[chưa dịch được]" }
                 val done = seg.copy(vi = vi)
                 segments[i] = done
@@ -184,6 +205,7 @@ class Pipeline(
 
         // ---------------- Lưu kết quả ----------------
         AppState.update { it.copy(stage = Stage.SAVING) }
+        Diag.step("Lưu phụ đề")
         val base = videoName.substringBeforeLast('.').ifBlank { "video" }
         val totalSec = secs(totalStart)
         val reportText = buildReport(
@@ -195,6 +217,7 @@ class Pipeline(
             Srt.saveToDownloads(ctx, "$base.song-ngu.srt", Srt.bilingual(segments), "application/x-subrip"),
             Srt.saveToDownloads(ctx, "$base.bao-cao.txt", reportText, "text/plain"),
         )
+        Diag.step("Xong")
         AppState.update {
             it.copy(
                 stage = Stage.DONE,
