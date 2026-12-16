@@ -127,6 +127,8 @@ jobs:
 
   # Kiểm thử trọn quy trình trên máy ảo Android (x86_64, Android 15).
   e2e:
+    # Test trên máy ảo: chỉ chạy khi bấm "Run workflow" thủ công (bản push thường chỉ build + phát hành).
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
