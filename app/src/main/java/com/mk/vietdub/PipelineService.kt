@@ -72,7 +72,14 @@ class PipelineService : Service() {
         }
         Diag.step("Gọi startForeground (SDK ${Build.VERSION.SDK_INT}, type=$type)")
         try {
-            ServiceCompat.startForeground(this, NOTIF_PROGRESS, progressNotification(AppState.run.value), type)
+            // Gọi thẳng API của Android: ServiceCompat của androidx lọc bỏ các loại dịch vụ
+            // mới từ Android 15 (như mediaProcessing), khiến loại thành "none" và bị từ chối.
+            val notif = progressNotification(AppState.run.value)
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_PROGRESS, notif, type)
+            } else {
+                startForeground(NOTIF_PROGRESS, notif)
+            }
         } catch (e: Throwable) {
             Diag.step("startForeground LỖI: ${e.javaClass.name}: ${e.message}")
             AppState.update {
