@@ -1,0 +1,105 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SHERPA_ONNX_VERSION: "2.0.4"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Tải thư viện sherpa-onnx (AAR)
+        run: |
+          mkdir -p app/libs
+          V="$SHERPA_ONNX_VERSION"
+          curl -fL --retry 3 -o app/libs/sherpa-onnx.aar \
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/v$V/sherpa-onnx-$V.aar" \
+          || curl -fL --retry 3 -o app/libs/sherpa-onnx.aar \
+            "https://huggingface.co/csukuangfj2/sherpa-onnx-libs/resolve/main/android/aar/sherpa-onnx-$V.aar"
+          ls -lh app/libs
+          unzip -l app/libs/sherpa-onnx.aar | grep -E "\.so|classes" || true
+
+      # Khóa ký: ưu tiên secret MK_KEYSTORE_B64 nếu có; nếu không thì dùng khóa
+      # tự tạo, giữ trong cache của GitHub Actions để các bản build sau cài đè được.
+      - name: Khôi phục khóa ký từ cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.mk-keystore
+          key: mk-vietdub-keystore-v1
+
+      - name: Chuẩn bị khóa ký
+        env:
+          KS_B64: ${{ secrets.MK_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.MK_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KS_B64" ]; then
+            mkdir -p "$HOME/.mk-secret"
+            echo "$KS_B64" | base64 -d > "$HOME/.mk-secret/release.jks"
+            echo "MK_KEYSTORE_FILE=$HOME/.mk-secret/release.jks" >> "$GITHUB_ENV"
+            echo "MK_KEYSTORE_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "MK_KEY_PASSWORD=$KS_PASS" >> "$GITHUB_ENV"
+            echo "Dùng khóa từ secret"
+          else
+            mkdir -p "$HOME/.mk-keystore"
+            if [ ! -f "$HOME/.mk-keystore/ci.jks" ]; then
+              keytool -genkeypair -keystore "$HOME/.mk-keystore/ci.jks" -storetype JKS \
+                -alias mkvietdub -keyalg RSA -keysize 2048 -validity 10000 \
+                -storepass mkvietdub -keypass mkvietdub \
+                -dname "CN=MK VietDub, O=MK, C=VN"
+              echo "Đã tạo khóa mới"
+            else
+              echo "Dùng khóa trong cache"
+            fi
+            echo "MK_KEYSTORE_FILE=$HOME/.mk-keystore/ci.jks" >> "$GITHUB_ENV"
+            echo "MK_KEYSTORE_PASSWORD=mkvietdub" >> "$GITHUB_ENV"
+            echo "MK_KEY_PASSWORD=mkvietdub" >> "$GITHUB_ENV"
+          fi
+          echo "MK_KEY_ALIAS=mkvietdub" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleRelease -PversionCode=${{ github.run_number }}
+
+      - name: Đặt tên APK
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk "out/MK-VietDub-thu-nghiem-${{ github.run_number }}.apk"
+          ls -lh out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MK-VietDub-${{ github.run_number }}
+          path: out/*.apk
+
+      - name: Đăng bản tải về (GitHub Releases)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: MK VietDub thử nghiệm ${{ github.run_number }}
+          prerelease: true
+          files: out/*.apk
+          body: |
+            Bản thử nghiệm: đo tốc độ nghe + dịch ngay trên điện thoại.
+            Tải file .apk bên dưới về điện thoại và mở để cài.

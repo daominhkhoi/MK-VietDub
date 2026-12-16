@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Biểu tượng: khung video + bong bóng lời thoại, màu vàng trên nền đỏ -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,36h34a4,4 0,0 1,4 4v22a4,4 0,0 1,-4 4H30a4,4 0,0 1,-4 -4V40a4,4 0,0 1,4 -4z" />
+    <path
+        android:fillColor="#C62828"
+        android:pathData="M42,43v16l12,-8z" />
+    <path
+        android:fillColor="#FFD54F"
+        android:pathData="M62,56h16a4,4 0,0 1,4 4v10a4,4 0,0 1,-4 4h-8l-6,6v-6h-2a4,4 0,0 1,-4 -4V60a4,4 0,0 1,4 -4z" />
+</vector>

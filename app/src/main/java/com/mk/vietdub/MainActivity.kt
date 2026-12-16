@@ -1,0 +1,337 @@
+package com.mk.vietdub
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.OpenableColumns
+import android.provider.Settings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.mk.vietdub.engine.ModelStatus
+import com.mk.vietdub.engine.Models
+import com.mk.vietdub.engine.Segment
+import com.mk.vietdub.engine.Srt
+import kotlinx.coroutines.delay
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = Color(0xFFC62828),
+                    secondary = Color(0xFFF9A825),
+                ),
+            ) {
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    MainScreen()
+                }
+            }
+        }
+    }
+}
+
+private val prefsName = "ui"
+
+@Composable
+fun MainScreen() {
+    val ctx = LocalContext.current
+    val prefs = remember { ctx.getSharedPreferences(prefsName, 0) }
+    val run by AppState.run.collectAsState()
+
+    var modelStatus by remember { mutableStateOf(Models.poll(ctx)) }
+    var videoUri by remember { mutableStateOf(prefs.getString("video_uri", null)?.let(Uri::parse)) }
+    var videoName by remember { mutableStateOf(prefs.getString("video_name", "") ?: "") }
+    var threads by remember { mutableStateOf(prefs.getInt("threads", 4)) }
+    var useContext by remember { mutableStateOf(prefs.getBoolean("context", true)) }
+    var language by remember { mutableStateOf(prefs.getString("lang", "") ?: "") }
+    var batteryOk by remember { mutableStateOf(isIgnoringBattery(ctx)) }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    // Cập nhật trạng thái tải model + đồng hồ mỗi giây.
+    LaunchedEffect(Unit) {
+        while (true) {
+            modelStatus = Models.poll(ctx)
+            batteryOk = isIgnoringBattery(ctx)
+            nowMs = System.currentTimeMillis()
+            delay(1000)
+        }
+    }
+
+    val notifPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { }
+
+    val pickVideo = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            videoUri = uri
+            videoName = queryName(ctx, uri)
+            prefs.edit().putString("video_uri", uri.toString()).putString("video_name", videoName).apply()
+        }
+    }
+
+    val modelsReady = modelStatus.values.all { it is ModelStatus.Ready }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("MK VietDub", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+        Text("Bản thử: đo tốc độ nghe + dịch ngay trên điện thoại", color = Color.Gray)
+
+        // ---------- 1. Model ----------
+        Section("1. Tải model (khoảng 1,4 GB, chỉ tải 1 lần)") {
+            for (m in Models.ALL) {
+                val st = modelStatus[m.key] ?: ModelStatus.Missing
+                Text(m.label, fontWeight = FontWeight.Medium)
+                when (st) {
+                    ModelStatus.Ready -> Text("Đã có", color = Color(0xFF2E7D32))
+                    ModelStatus.Missing -> Text("Chưa tải", color = Color.Gray)
+                    is ModelStatus.Downloading -> {
+                        LinearProgressIndicator(progress = { st.fraction }, modifier = Modifier.fillMaxWidth())
+                        Text("${mb(st.done)} / ${mb(st.total)} MB", fontSize = 12.sp, color = Color.Gray)
+                    }
+                    is ModelStatus.Failed -> Text(st.message, color = MaterialTheme.colorScheme.error)
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+            if (!modelsReady) {
+                Text("Nên dùng Wi-Fi. Có thể thoát app, máy vẫn tải tiếp.", fontSize = 13.sp, color = Color.Gray)
+                Button(onClick = {
+                    Models.resetFailed(ctx)
+                    Models.startMissing(ctx)
+                    modelStatus = Models.poll(ctx)
+                }) { Text("Tải model") }
+            }
+        }
+
+        // ---------- 2. Chạy ngầm ----------
+        Section("2. Cho phép chạy ngầm") {
+            if (batteryOk) {
+                Text("Đã cho phép chạy ngầm không giới hạn", color = Color(0xFF2E7D32))
+            } else {
+                Text(
+                    "Để app không bị tắt khi tắt màn hình, hãy cho phép chạy ngầm. Trên máy Xiaomi/Poco, " +
+                        "nên vào thêm Cài đặt > Ứng dụng > MK VietDub > Tiết kiệm pin > Không hạn chế.",
+                    fontSize = 13.sp,
+                )
+                OutlinedButton(onClick = { requestIgnoreBattery(ctx) }) { Text("Cho phép chạy ngầm") }
+            }
+        }
+
+        // ---------- 3. Cài đặt ----------
+        Section("3. Cài đặt chạy thử") {
+            Text("Ngôn ngữ trong video")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((code, label) in listOf("" to "Tự nhận", "en" to "Anh", "ja" to "Nhật", "zh" to "Trung")) {
+                    FilterChip(
+                        selected = language == code,
+                        onClick = { language = code; prefs.edit().putString("lang", code).apply() },
+                        label = { Text(label) },
+                        enabled = !run.running,
+                    )
+                }
+            }
+            Text("Số luồng CPU (thử nhiều mức để so tốc độ)")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for (n in listOf(2, 4, 6, 8)) {
+                    FilterChip(
+                        selected = threads == n,
+                        onClick = { threads = n; prefs.edit().putInt("threads", n).apply() },
+                        label = { Text("$n") },
+                        enabled = !run.running,
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Dịch có ngữ cảnh")
+                    Text("Gửi kèm 2 câu trước đó để dịch sát nghĩa hơn", fontSize = 12.sp, color = Color.Gray)
+                }
+                Switch(
+                    checked = useContext,
+                    onCheckedChange = { useContext = it; prefs.edit().putBoolean("context", it).apply() },
+                    enabled = !run.running,
+                )
+            }
+        }
+
+        // ---------- 4. Video ----------
+        Section("4. Chọn video và chạy") {
+            OutlinedButton(onClick = { pickVideo.launch(arrayOf("video/*", "audio/*")) }, enabled = !run.running) {
+                Text("Chọn video")
+            }
+            Text(if (videoName.isBlank()) "Chưa chọn video" else videoName, fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = modelsReady && videoUri != null && !run.running,
+                    onClick = {
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                        PipelineService.start(
+                            ctx, videoUri!!, videoName,
+                            RunSettings(threads = threads, useContext = useContext, language = language),
+                        )
+                    },
+                ) { Text("Bắt đầu") }
+                if (run.running) {
+                    OutlinedButton(onClick = { PipelineService.stop(ctx) }) { Text("Dừng") }
+                }
+            }
+            if (!modelsReady) Text("Cần tải xong model trước.", fontSize = 12.sp, color = Color.Gray)
+        }
+
+        // ---------- Tiến độ ----------
+        if (run.stage != Stage.IDLE) {
+            Section("Tiến độ: ${run.stage.label}") {
+                if (run.running) {
+                    LinearProgressIndicator(progress = { run.progress }, modifier = Modifier.fillMaxWidth())
+                }
+                val endMs = if (run.finishedAtMs > 0) run.finishedAtMs else nowMs
+                Text("Thời gian đã chạy: ${clock((endMs - run.startedAtMs) / 1000.0)}")
+                Text("Số câu nghe được: ${run.segmentsFound}" +
+                    if (run.translated > 0) " · đã dịch: ${run.translated}" else "")
+                run.error?.let { Text("Lỗi: $it", color = MaterialTheme.colorScheme.error) }
+                if (run.recent.isNotEmpty()) {
+                    HorizontalDivider()
+                    for (s in run.recent) SegmentRow(s)
+                }
+            }
+        }
+
+        // ---------- Kết quả ----------
+        run.report?.let { r ->
+            Section("Kết quả") {
+                Text("Video dài ${clock(r.videoSec)} · ${r.segments} câu")
+                Text("Nghe lời thoại: ${clock(r.listenSec)}")
+                Text("Nạp model dịch: ${clock(r.loadMtSec)}")
+                Text("Dịch: ${clock(r.translateSec)} (${fmt(r.translateSec / r.segments)} giây/câu)")
+                Text("Tổng: ${clock(r.totalSec)}", fontWeight = FontWeight.Bold)
+                if (r.videoSec > 0) {
+                    val est = r.totalSec / r.videoSec * 100.0
+                    Text("Ước tính video 1h40: khoảng ${est.toInt()} phút (chưa gồm đọc thuyết minh)")
+                }
+                HorizontalDivider()
+                Text("File đã lưu:", fontWeight = FontWeight.Medium)
+                for (p in run.outputs) Text(p, fontSize = 13.sp)
+                Text(
+                    "Mở video bằng VLC hoặc MX Player rồi chọn thêm phụ đề từ thư mục Download/MK-VietDub để xem bản dịch.",
+                    fontSize = 12.sp, color = Color.Gray,
+                )
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SegmentRow(s: Segment) {
+    Column(Modifier.padding(vertical = 4.dp)) {
+        Row {
+            Text(Srt.time(s.startSec).substringBefore(','), fontSize = 11.sp, color = Color.Gray)
+            Spacer(Modifier.width(6.dp))
+            Text(s.lang, fontSize = 11.sp, color = Color.Gray)
+        }
+        Text(s.text, fontSize = 13.sp)
+        if (s.vi.isNotBlank()) Text(s.vi, fontSize = 14.sp, fontWeight = FontWeight.Medium, color = Color(0xFF1565C0))
+    }
+}
+
+private fun mb(bytes: Long) = bytes / 1_000_000
+
+private fun fmt(x: Double) = String.format(Locale.US, "%.1f", x)
+
+private fun clock(sec: Double): String {
+    val s = sec.toLong().coerceAtLeast(0)
+    val h = s / 3600
+    val m = (s / 60) % 60
+    val ss = s % 60
+    return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, ss)
+    else String.format(Locale.US, "%d:%02d", m, ss)
+}
+
+private fun queryName(ctx: android.content.Context, uri: Uri): String {
+    ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+        if (c.moveToFirst()) return c.getString(0) ?: "video"
+    }
+    return uri.lastPathSegment ?: "video"
+}
+
+private fun isIgnoringBattery(ctx: android.content.Context): Boolean =
+    ctx.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(ctx.packageName)
+
+@SuppressLint("BatteryLife")
+private fun requestIgnoreBattery(ctx: android.content.Context) {
+    val i = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+        .setData(Uri.parse("package:${ctx.packageName}"))
+    runCatching { ctx.startActivity(i) }.onFailure {
+        runCatching { ctx.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+    }
+}

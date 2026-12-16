@@ -1,0 +1,14 @@
+.gradle/
+build/
+app/build/
+app/.cxx/
+local.properties
+.idea/
+*.iml
+.DS_Store
+captures/
+# File AAR của sherpa-onnx được tải khi build (xem .github/workflows/build.yml)
+app/libs/*.aar
+# Khóa ký app không bao giờ đưa lên repo
+*.jks
+*.keystore
