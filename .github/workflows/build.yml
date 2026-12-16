@@ -29,12 +29,8 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Cài NDK và CMake
-        run: |
-          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" --install "ndk;29.0.13113456" "cmake;3.31.6" > /dev/null
-          ls "$ANDROID_HOME/ndk" "$ANDROID_HOME/cmake"
+      - name: Chấp nhận giấy phép Android SDK
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
 
       - name: Tải thư viện sherpa-onnx (AAR)
         run: |
@@ -84,29 +80,46 @@ jobs:
           fi
           echo "MK_KEY_ALIAS=mkvietdub" >> "$GITHUB_ENV"
 
-      - name: Build APK
+      - name: Đọc phiên bản
+        run: |
+          V=$(grep '^VERSION_NAME=' version.properties | cut -d= -f2)
+          echo "APP_VERSION=$V" >> "$GITHUB_ENV"
+          echo "Phiên bản $V, build ${{ github.run_number }}"
+
+      - name: Kiểm thử tự động
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace assembleRelease -PversionCode=${{ github.run_number }}
+          ./gradlew --no-daemon testReleaseUnitTest -PversionCode=${{ github.run_number }}
+
+      - name: Build APK
+        run: ./gradlew --no-daemon --stacktrace assembleRelease -PversionCode=${{ github.run_number }}
 
       - name: Đặt tên APK
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/app-release.apk "out/MK-VietDub-thu-nghiem-${{ github.run_number }}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "out/MK-VietDub-${APP_VERSION}-b${{ github.run_number }}.apk"
           ls -lh out
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MK-VietDub-${{ github.run_number }}
+          name: MK-VietDub-${{ env.APP_VERSION }}-b${{ github.run_number }}
           path: out/*.apk
 
       - name: Đăng bản tải về (GitHub Releases)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: build-${{ github.run_number }}
-          name: MK VietDub thử nghiệm ${{ github.run_number }}
+          tag_name: v${{ env.APP_VERSION }}-b${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          name: MK VietDub ${{ env.APP_VERSION }} (build ${{ github.run_number }})
           prerelease: true
           files: out/*.apk
           body: |
-            Bản thử nghiệm: đo tốc độ nghe + dịch ngay trên điện thoại.
-            Tải file .apk bên dưới về điện thoại và mở để cài.
+            Tải file .apk bên dưới về điện thoại và mở để cài (cài đè bản cũ được).
+            Thay đổi: xem CHANGELOG.md.
+
+      - name: Lưu kết quả kiểm thử khi lỗi
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: app/build/reports/tests/

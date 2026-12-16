@@ -37,7 +37,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -47,19 +46,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.mk.vietdub.engine.GoogleTranslate
 import com.mk.vietdub.engine.ModelStatus
 import com.mk.vietdub.engine.Models
 import com.mk.vietdub.engine.Segment
 import com.mk.vietdub.engine.Srt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -93,16 +96,27 @@ fun MainScreen() {
     var videoUri by remember { mutableStateOf(prefs.getString("video_uri", null)?.let(Uri::parse)) }
     var videoName by remember { mutableStateOf(prefs.getString("video_name", "") ?: "") }
     var threads by remember { mutableStateOf(prefs.getInt("threads", 4)) }
-    var useContext by remember { mutableStateOf(prefs.getBoolean("context", true)) }
+    var googleLangs by remember { mutableStateOf<Set<String>?>(null) }
+    var googleBusy by remember { mutableStateOf(false) }
+    var googleError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     var language by remember { mutableStateOf(prefs.getString("lang", "") ?: "") }
     var batteryOk by remember { mutableStateOf(isIgnoringBattery(ctx)) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var crashReport by remember { mutableStateOf(Diag.pendingReport(ctx)) }
     val diagLog by Diag.log.collectAsState()
 
+    // Dọn model dịch cũ (HY-MT, ~1,1 GB) của bản thử trước.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { runCatching { Models.removeOldTranslationModel(ctx) } }
+    }
+
     // Cập nhật trạng thái tải model + đồng hồ mỗi giây.
     LaunchedEffect(Unit) {
         while (true) {
+            googleLangs = withContext(Dispatchers.IO) {
+                runCatching { GoogleTranslate.downloadedLanguages() }.getOrNull()
+            } ?: googleLangs
             modelStatus = Models.poll(ctx)
             batteryOk = isIgnoringBattery(ctx)
             nowMs = System.currentTimeMillis()
@@ -127,7 +141,8 @@ fun MainScreen() {
         }
     }
 
-    val modelsReady = modelStatus.values.all { it is ModelStatus.Ready }
+    val googleMissing = googleLangs?.let { GoogleTranslate.missing(it) }
+    val modelsReady = modelStatus.values.all { it is ModelStatus.Ready } && googleMissing?.isEmpty() == true
 
     Column(
         modifier = Modifier
@@ -161,7 +176,7 @@ fun MainScreen() {
         }
 
         // ---------- 1. Model ----------
-        Section("1. Tải model (khoảng 1,4 GB, chỉ tải 1 lần)") {
+        Section("1. Tải model (khoảng 350 MB, chỉ tải 1 lần)") {
             for (m in Models.ALL) {
                 val st = modelStatus[m.key] ?: ModelStatus.Missing
                 Text(m.label, fontWeight = FontWeight.Medium)
@@ -176,13 +191,33 @@ fun MainScreen() {
                 }
                 Spacer(Modifier.height(4.dp))
             }
+            Text("Google Dịch offline (Việt, Nhật, Trung)", fontWeight = FontWeight.Medium)
+            when {
+                googleMissing == null -> Text("Đang kiểm tra…", color = Color.Gray)
+                googleMissing.isEmpty() -> Text("Đã có", color = Color(0xFF2E7D32))
+                googleBusy -> Text("Đang tải (khoảng 30 MB mỗi thứ tiếng)…", color = Color.Gray)
+                else -> Text("Còn thiếu: ${googleMissing.joinToString(", ")}", color = Color.Gray)
+            }
+            googleError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
             if (!modelsReady) {
                 Text("Nên dùng Wi-Fi. Có thể thoát app, máy vẫn tải tiếp.", fontSize = 13.sp, color = Color.Gray)
-                Button(onClick = {
-                    Models.resetFailed(ctx)
-                    Models.startMissing(ctx)
-                    modelStatus = Models.poll(ctx)
-                }) { Text("Tải model") }
+                Button(
+                    enabled = !googleBusy,
+                    onClick = {
+                        Models.resetFailed(ctx)
+                        Models.startMissing(ctx)
+                        modelStatus = Models.poll(ctx)
+                        googleBusy = true
+                        googleError = null
+                        scope.launch {
+                            val err = withContext(Dispatchers.IO) {
+                                runCatching { GoogleTranslate.downloadMissing() }.exceptionOrNull()
+                            }
+                            googleError = err?.let { "Tải gói Google Dịch lỗi: ${it.message}" }
+                            googleBusy = false
+                        }
+                    },
+                ) { Text("Tải model") }
             }
         }
 
@@ -224,17 +259,6 @@ fun MainScreen() {
                     )
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Dịch có ngữ cảnh")
-                    Text("Gửi kèm 2 câu trước đó để dịch sát nghĩa hơn", fontSize = 12.sp, color = Color.Gray)
-                }
-                Switch(
-                    checked = useContext,
-                    onCheckedChange = { useContext = it; prefs.edit().putBoolean("context", it).apply() },
-                    enabled = !run.running,
-                )
-            }
         }
 
         // ---------- 4. Video ----------
@@ -254,7 +278,7 @@ fun MainScreen() {
                         }
                         PipelineService.start(
                             ctx, videoUri!!, videoName,
-                            RunSettings(threads = threads, useContext = useContext, language = language),
+                            RunSettings(threads = threads, language = language),
                         )
                     },
                 ) { Text("Bắt đầu") }
@@ -302,7 +326,7 @@ fun MainScreen() {
             Section("Kết quả") {
                 Text("Video dài ${clock(r.videoSec)} · ${r.segments} câu")
                 Text("Nghe lời thoại: ${clock(r.listenSec)}")
-                Text("Nạp model dịch: ${clock(r.loadMtSec)}")
+                Text("Chuẩn bị bộ dịch: ${clock(r.loadMtSec)}")
                 Text("Dịch: ${clock(r.translateSec)} (${fmt(r.translateSec / r.segments)} giây/câu)")
                 Text("Tổng: ${clock(r.totalSec)}", fontWeight = FontWeight.Bold)
                 if (r.videoSec > 0) {

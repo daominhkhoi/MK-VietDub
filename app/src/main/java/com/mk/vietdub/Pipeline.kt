@@ -11,16 +11,14 @@ import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.mk.vietdub.engine.AudioDecoder
-import com.mk.vietdub.engine.LlamaBridge
+import com.mk.vietdub.engine.GoogleTranslate
 import com.mk.vietdub.engine.Models
 import com.mk.vietdub.engine.Segment
 import com.mk.vietdub.engine.Srt
-import com.mk.vietdub.engine.Translator
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import java.util.Locale
-import kotlin.math.max
 
 /**
  * Quy trình chạy thử: nghe lời thoại (VAD + SenseVoice) → dịch (HY-MT) → lưu phụ đề .srt
@@ -159,35 +157,33 @@ class Pipeline(
             throw IllegalStateException("Không nghe thấy lời thoại nào trong video")
         }
 
-        // ---------------- Bước 2: dịch ----------------
+        // ---------------- Bước 2: dịch (Google Dịch offline) ----------------
         AppState.update { it.copy(stage = Stage.LOADING_MT, progress = 0f, recent = emptyList()) }
         val loadStart = now()
-        Diag.step("Nạp thư viện + model dịch (${settings.threads} luồng)")
-        val model = LlamaBridge.load(Models.file(ctx, Models.MT).absolutePath, settings.threads)
-        val loadMtSec = secs(loadStart)
-        val systemInfo = runCatching { LlamaBridge.systemInfo() }.getOrDefault("")
-        Diag.step("Nạp model dịch OK")
-
-        AppState.update { it.copy(stage = Stage.TRANSLATING, translated = 0) }
-        val translateStart = now()
-        var samplePrompt = ""
+        Diag.step("Chuẩn bị Google Dịch offline")
+        val session = GoogleTranslate.Session()
+        var loadMtSec = 0.0
+        val translateStart: Long
         try {
+            // Chuẩn bị sẵn bộ dịch cho thứ tiếng xuất hiện nhiều nhất (tải gói nếu thiếu).
+            val mainLang = segments.groupingBy { it.lang }.eachCount().maxByOrNull { it.value }?.key ?: "en"
+            session.translate("OK", GoogleTranslate.sourceFor(mainLang))
+            loadMtSec = secs(loadStart)
+            Diag.step("Google Dịch sẵn sàng (${mainLang})")
+
+            AppState.update { it.copy(stage = Stage.TRANSLATING, translated = 0) }
+            translateStart = now()
             for (i in segments.indices) {
                 coroutine.ensureActive()
                 val seg = segments[i]
-                val context = if (settings.useContext && i > 0) {
-                    segments.subList(max(0, i - 2), i).joinToString("\n") { it.text }
-                } else {
-                    null
-                }
-                val prompt = Translator.buildPrompt(seg.text, seg.lang, context)
-                if (i == 0 || (i == 1 && settings.useContext)) {
-                    samplePrompt = model.format(prompt)
-                }
                 if (i == 0) Diag.step("Dịch câu đầu")
-                val raw = model.generate(prompt, Translator.maxTokensFor(seg.text))
-                if (i == 0) Diag.step("Dịch câu đầu OK: '${raw.take(40)}'")
-                val vi = Translator.clean(raw).ifBlank { "[chưa dịch được]" }
+                val vi = runCatching { session.translate(seg.text, GoogleTranslate.sourceFor(seg.lang)) }
+                    .getOrElse { e ->
+                        Diag.step("Câu ${i + 1} dịch lỗi: ${e.message}")
+                        ""
+                    }
+                    .ifBlank { "[chưa dịch được]" }
+                if (i == 0) Diag.step("Dịch câu đầu OK: '${vi.take(40)}'")
                 val done = seg.copy(vi = vi)
                 segments[i] = done
                 AppState.update {
@@ -199,7 +195,7 @@ class Pipeline(
                 }
             }
         } finally {
-            model.close()
+            session.close()
         }
         val translateSec = secs(translateStart)
 
@@ -208,10 +204,7 @@ class Pipeline(
         Diag.step("Lưu phụ đề")
         val base = videoName.substringBeforeLast('.').ifBlank { "video" }
         val totalSec = secs(totalStart)
-        val reportText = buildReport(
-            videoSec, listenSec, asrNanos / 1e9, loadMtSec, translateSec, totalSec,
-            systemInfo, samplePrompt,
-        )
+        val reportText = buildReport(videoSec, listenSec, asrNanos / 1e9, loadMtSec, translateSec, totalSec)
         val outputs = listOf(
             Srt.saveToDownloads(ctx, "$base.vi.srt", Srt.vietnamese(segments), "application/x-subrip"),
             Srt.saveToDownloads(ctx, "$base.song-ngu.srt", Srt.bilingual(segments), "application/x-subrip"),
@@ -247,8 +240,6 @@ class Pipeline(
         loadMtSec: Double,
         translateSec: Double,
         totalSec: Double,
-        systemInfo: String,
-        samplePrompt: String,
     ): String {
         val langs = segments.groupingBy { it.lang.ifEmpty { "?" } }.eachCount()
             .entries.sortedByDescending { it.value }
@@ -261,20 +252,15 @@ class Pipeline(
             appendLine("Video: $videoName")
             appendLine("Thời lượng video: ${Srt.time(videoSec).substringBefore(',')}")
             appendLine("Ngôn ngữ nhận ra: $langs")
-            appendLine("Cài đặt: ${settings.threads} luồng CPU, dịch có ngữ cảnh: ${if (settings.useContext) "có" else "không"}, ngôn ngữ: ${settings.language.ifEmpty { "tự nhận" }}")
+            appendLine("Cài đặt: ${settings.threads} luồng CPU, ngôn ngữ: ${settings.language.ifEmpty { "tự nhận" }}, dịch bằng Google Dịch offline")
             appendLine("Số câu thoại: ${segments.size}")
             appendLine()
             appendLine("Bước 1 – Tách âm + nghe lời thoại: ${f(listenSec)} giây (riêng model nghe: ${f(asrSec)} giây)")
-            appendLine("Nạp model dịch: ${f(loadMtSec)} giây")
+            appendLine("Chuẩn bị bộ dịch: ${f(loadMtSec)} giây")
             appendLine("Bước 2 – Dịch: ${f(translateSec)} giây (trung bình ${f(translateSec / segments.size)} giây/câu)")
             appendLine("Tổng cộng: ${f(totalSec)} giây (${f(totalSec / 60)} phút)")
             appendLine("=> Mỗi phút video cần ${f(perVideoMinute)} giây xử lý")
             appendLine("=> Ước tính video 1h40: khoảng ${f(est100)} phút (chưa gồm bước đọc thuyết minh)")
-            appendLine()
-            appendLine("CPU: $systemInfo")
-            appendLine()
-            appendLine("Prompt mẫu gửi model dịch:")
-            appendLine(samplePrompt)
         }
     }
 

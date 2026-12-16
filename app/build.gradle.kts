@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -7,6 +8,9 @@ plugins {
 }
 
 val ciVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
+val appVersionName: String = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}.getProperty("VERSION_NAME")
 
 // Khóa ký cố định (CI chuẩn bị, xem .github/workflows/build.yml) để bản mới cài đè được bản cũ.
 val keystorePath: String? = System.getenv("MK_KEYSTORE_FILE")
@@ -15,28 +19,17 @@ val hasReleaseKey = keystorePath != null && file(keystorePath).exists()
 android {
     namespace = "com.mk.vietdub"
     compileSdk = 36
-    ndkVersion = "29.0.13113456"
 
     defaultConfig {
         applicationId = "com.mk.vietdub"
         minSdk = 26
         targetSdk = 36
         versionCode = ciVersionCode
-        versionName = "0.1.$ciVersionCode"
+        versionName = appVersionName
 
+        // Chỉ giữ thư viện cho chip 64-bit (Poco X8 Pro) để APK nhẹ.
         ndk {
             abiFilters += "arm64-v8a"
-        }
-        externalNativeBuild {
-            cmake {
-                arguments += listOf(
-                    "-DCMAKE_BUILD_TYPE=Release",
-                    "-DANDROID_STL=c++_static",
-                )
-                (project.findProperty("llamaSrcDir") as String?)?.let {
-                    arguments += "-DLLAMA_SRC_DIR=$it"
-                }
-            }
         }
     }
 
@@ -62,13 +55,6 @@ android {
         }
     }
 
-    externalNativeBuild {
-        cmake {
-            path("src/main/cpp/CMakeLists.txt")
-            version = "3.31.6"
-        }
-    }
-
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -76,6 +62,10 @@ android {
 
     buildFeatures {
         compose = true
+    }
+
+    testOptions {
+        unitTests.isReturnDefaultValues = true
     }
 
     packaging {
@@ -105,4 +95,9 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+
+    // Google Dịch offline (cùng model với chế độ offline của app Google Dịch).
+    implementation("com.google.mlkit:translate:17.0.3")
+
+    testImplementation("junit:junit:4.13.2")
 }

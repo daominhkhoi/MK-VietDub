@@ -30,7 +30,6 @@ object Models {
     private const val HF = "https://huggingface.co"
     private const val HF_MIRROR = "https://hf-mirror.com"
     private const val SENSE_VOICE = "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"
-    private const val HY_MT = "tencent/HY-MT1.5-1.8B-GGUF"
 
     val VAD = ModelFile(
         key = "vad",
@@ -67,19 +66,7 @@ object Models {
         minBytes = 50_000,
     )
 
-    val MT = ModelFile(
-        key = "mt",
-        label = "Dịch sang tiếng Việt (HY-MT 1.5 1.8B)",
-        fileName = "HY-MT1.5-1.8B-Q4_K_M.gguf",
-        urls = listOf(
-            "$HF/$HY_MT/resolve/main/HY-MT1.5-1.8B-Q4_K_M.gguf",
-            "$HF_MIRROR/$HY_MT/resolve/main/HY-MT1.5-1.8B-Q4_K_M.gguf",
-        ),
-        approxBytes = 1_130_000_000,
-        minBytes = 900_000_000,
-    )
-
-    val ALL = listOf(VAD, ASR, ASR_TOKENS, MT)
+    val ALL = listOf(VAD, ASR, ASR_TOKENS)
 
     private const val PREFS = "models"
 
@@ -203,6 +190,17 @@ object Models {
             }
         }
         return result
+    }
+
+    /** Xóa model dịch HY-MT của bản thử cũ (khoảng 1,1 GB) vì đã chuyển sang Google Dịch offline. */
+    fun removeOldTranslationModel(ctx: Context) {
+        val id = prefs(ctx).getLong("id_mt", -1L)
+        if (id >= 0) {
+            runCatching { dm(ctx).remove(id) }
+            prefs(ctx).edit().remove("id_mt").remove("url_mt").apply()
+        }
+        File(dir(ctx), "HY-MT1.5-1.8B-Q4_K_M.gguf").delete()
+        File(dir(ctx), "HY-MT1.5-1.8B-Q4_K_M.gguf.download").delete()
     }
 
     /** Xóa lượt tải lỗi để có thể bấm tải lại từ đầu. */

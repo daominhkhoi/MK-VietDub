@@ -9,7 +9,7 @@ enum class Stage(val label: String) {
     IDLE("Chưa chạy"),
     PREPARING("Đang chuẩn bị"),
     LISTENING("Bước 1/2: Đang nghe lời thoại"),
-    LOADING_MT("Đang nạp model dịch"),
+    LOADING_MT("Đang chuẩn bị Google Dịch"),
     TRANSLATING("Bước 2/2: Đang dịch sang tiếng Việt"),
     SAVING("Đang lưu phụ đề"),
     DONE("Xong"),
@@ -19,7 +19,6 @@ enum class Stage(val label: String) {
 
 data class RunSettings(
     val threads: Int = 4,
-    val useContext: Boolean = true,
     /** "" = tự nhận, hoặc en / ja / zh */
     val language: String = "",
 )

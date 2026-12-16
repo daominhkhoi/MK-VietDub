@@ -59,7 +59,6 @@ class PipelineService : Service() {
         val name = intent.getStringExtra(EXTRA_NAME) ?: "video"
         val settings = RunSettings(
             threads = intent.getIntExtra(EXTRA_THREADS, 4),
-            useContext = intent.getBooleanExtra(EXTRA_CONTEXT, true),
             language = intent.getStringExtra(EXTRA_LANG) ?: "",
         )
 
@@ -216,7 +215,6 @@ class PipelineService : Service() {
         const val EXTRA_URI = "uri"
         const val EXTRA_NAME = "name"
         const val EXTRA_THREADS = "threads"
-        const val EXTRA_CONTEXT = "context"
         const val EXTRA_LANG = "lang"
         private const val CHANNEL_PROGRESS = "progress"
         private const val CHANNEL_DONE = "done"
@@ -229,7 +227,6 @@ class PipelineService : Service() {
                 .putExtra(EXTRA_URI, uri)
                 .putExtra(EXTRA_NAME, name)
                 .putExtra(EXTRA_THREADS, settings.threads)
-                .putExtra(EXTRA_CONTEXT, settings.useContext)
                 .putExtra(EXTRA_LANG, settings.language)
             // Gọi startService (app đang mở nên được phép); service tự chuyển sang chạy ngầm.
             // Nếu chuyển không được thì báo lỗi thay vì làm văng app.
