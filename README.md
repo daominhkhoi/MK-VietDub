@@ -17,11 +17,11 @@ Mở app, thẻ **Chuẩn bị lần đầu** hiện ra:
 ## Cách dùng
 
 Màn hình chính chỉ có một thẻ **Thuyết minh video**:
-- **Video TikTok/Facebook:** trong app TikTok/Facebook bấm **Chia sẻ → MK VietDub** (app tự tải và thuyết minh luôn), hoặc dán link rồi bấm **Tải & thuyết minh**. Chỉ muốn lưu video thì bấm **Chỉ tải**.
+- **Video TikTok/Facebook:** bấm **Chia sẻ → MK VietDub** để tải video về máy, hoặc dán link rồi bấm **Chỉ tải**. Sau khi tải xong, video được chọn sẵn để bạn bấm **Bắt đầu thuyết minh** nếu muốn.
 - **Video có sẵn trong máy:** bấm **Chọn video trong máy**, rồi **Bắt đầu thuyết minh**.
 - Có thể tắt màn hình; tiến độ hiện trong app và trên thanh thông báo. Bấm **Dừng** để dừng.
 - Bị ngắt giữa chừng (tắt app, hết pin…)? Mở lại, chọn đúng video, bấm **Bắt đầu thuyết minh**: app **làm tiếp** từ chỗ dở (hoặc bấm **Làm lại từ đầu**).
-- Xong thì bấm **Xem video** / **Chia sẻ**. Các video đã làm nằm trong danh sách **Video đã làm**.
+- Xong thì bấm **Xem video** / **Chia sẻ**. Video đã lưu có thể mở trong Thư viện của điện thoại.
 
 ## Kết quả
 

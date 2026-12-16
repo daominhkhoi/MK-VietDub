@@ -66,8 +66,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -141,7 +139,6 @@ fun MainScreen() {
     val threads = remember { prefs.getInt("threads", 4) }
     var showSettings by remember { mutableStateOf(false) }
 
-    var history by remember { mutableStateOf(History.load(ctx)) }
     var crashReport by remember { mutableStateOf(Diag.pendingReport(ctx)) }
     val shared by SharedLink.pending.collectAsState()
 
@@ -191,11 +188,11 @@ fun MainScreen() {
         if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
-    fun startDownload(url: String, dub: Boolean) {
-        Diag.step("Bấm tải video: $url (thuyết minh: $dub)")
+    fun startDownload(url: String) {
+        Diag.step("Bấm tải video: $url")
         AppState.reset(url)
         askNotifications()
-        PipelineService.download(ctx, url, dub && modelsReady, settings)
+        PipelineService.download(ctx, url)
     }
 
     fun startSetup() {
@@ -211,16 +208,15 @@ fun MainScreen() {
         }
     }
 
-    // Link được chia sẻ vào app: điền sẵn và tự tải + thuyết minh.
+    // Link được chia sẻ vào app: điền sẵn và tải video.
     LaunchedEffect(shared) {
         val url = shared ?: return@LaunchedEffect
         SharedLink.pending.value = null
         linkText = url
-        if (!AppState.run.value.running) startDownload(url, dub = true)
+        if (!AppState.run.value.running) startDownload(url)
     }
 
     LaunchedEffect(videoUri, run.stage) {
-        if (run.stage == Stage.DONE) history = History.load(ctx)
         pendingLabel = if (run.running) null else videoUri?.let { u ->
             withContext(Dispatchers.IO) { runCatching { Pipeline.pendingLabel(ctx, u) }.getOrNull() }
         }
@@ -347,16 +343,10 @@ fun MainScreen() {
                 },
             )
             val url = Downloader.extractUrl(linkText)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    enabled = !run.running && url != null && modelsReady,
-                    onClick = { startDownload(url!!, dub = true) },
-                ) { Text("Tải & thuyết minh") }
-                OutlinedButton(
-                    enabled = !run.running && url != null,
-                    onClick = { startDownload(url!!, dub = false) },
-                ) { Text("Chỉ tải") }
-            }
+            OutlinedButton(
+                enabled = !run.running && url != null,
+                onClick = { url?.let { startDownload(it) } },
+            ) { Text("Chỉ tải") }
 
             HorizontalDivider(Modifier.padding(vertical = 4.dp))
 
@@ -420,21 +410,6 @@ fun MainScreen() {
             }
         }
 
-        // ---------- Video đã làm ----------
-        if (history.isNotEmpty()) {
-            Section("Video đã làm") {
-                for (h in history.take(20)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(h.videoName, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(dateText(h.time), fontSize = 12.sp, color = Color.Gray)
-                        }
-                        TextButton(onClick = { openVideo(ctx, Uri.parse(h.videoUri)) }) { Text("Xem") }
-                        TextButton(onClick = { shareVideo(ctx, Uri.parse(h.videoUri)) }) { Text("Chia sẻ") }
-                    }
-                }
-            }
-        }
         Spacer(Modifier.height(24.dp))
     }
 }
@@ -478,7 +453,6 @@ private fun Section(title: String?, content: @Composable () -> Unit) {
 
 private fun mb(bytes: Long) = bytes / 1_000_000
 
-private fun dateText(ms: Long): String = SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date(ms))
 
 private fun openVideo(ctx: android.content.Context, uri: Uri) {
     val i = Intent(Intent.ACTION_VIEW)

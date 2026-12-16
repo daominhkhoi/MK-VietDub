@@ -112,18 +112,6 @@ class Pipeline(
         val reportText = buildReport(totalSec)
         outputs.add(Srt.saveToDownloads(ctx, "$base.bao-cao.txt", reportText, "text/plain"))
         job.delete()
-        History.add(
-            ctx,
-            HistoryItem(
-                time = System.currentTimeMillis(),
-                videoName = videoName,
-                videoUri = output.uri.toString(),
-                outputs = outputs,
-                videoSec = videoSec,
-                totalSec = totalSec,
-                segments = segments.size,
-            ),
-        )
         Diag.step("Xong")
         AppState.update {
             it.copy(
