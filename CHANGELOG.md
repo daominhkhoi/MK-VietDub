@@ -3,6 +3,14 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 0.6.0
+- **Làm tiếp khi bị ngắt**: tiến độ của từng video được lưu sau bước nghe, bước dịch và cứ mỗi 10 câu đọc. Chạy lại cùng video thì app bỏ qua phần đã xong. Có nút "Làm lại từ đầu".
+- **Kiểm tra dung lượng trống** trước khi chạy (cần khoảng 1,2 lần dung lượng video + 300 MB).
+- **Danh sách video đã thuyết minh**: xem, chia sẻ, bỏ khỏi danh sách.
+- **Cài đặt**: âm lượng tiếng gốc (0–100%, mặc định 30%) và tốc độ đọc (Chậm / Vừa / Nhanh / Rất nhanh).
+- CI: dọn ổ đĩa và dùng 4 nhân cho máy ảo kiểm thử (lần trước máy ảo không khởi động được vì thiếu chỗ).
+- Kiểm thử mới: lưu/đọc tiến độ, danh sách video đã làm.
+
 ## 0.5.0
 - **Kiểm thử tự động trên máy ảo Android** (x86_64, Android 15) mỗi lần đẩy code:
   - Chạy trọn quy trình trên video mẫu có lời nói tiếng Anh: nghe → dịch → đọc thuyết minh → ghép video.

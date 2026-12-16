@@ -69,6 +69,8 @@ class PipelineService : Service() {
         val name = intent.getStringExtra(EXTRA_NAME) ?: if (isDownload) url!! else "video"
         val settings = RunSettings(
             threads = intent.getIntExtra(EXTRA_THREADS, 4),
+            originalVolume = intent.getFloatExtra(EXTRA_VOLUME, 0.3f),
+            readingSpeed = intent.getFloatExtra(EXTRA_SPEED, 1.0f),
             language = intent.getStringExtra(EXTRA_LANG) ?: "",
         )
 
@@ -269,6 +271,8 @@ class PipelineService : Service() {
         const val EXTRA_NAME = "name"
         const val EXTRA_THREADS = "threads"
         const val EXTRA_LANG = "lang"
+        const val EXTRA_VOLUME = "volume"
+        const val EXTRA_SPEED = "speed"
         private const val CHANNEL_PROGRESS = "progress"
         private const val CHANNEL_DONE = "done"
         private const val NOTIF_PROGRESS = 1
@@ -281,6 +285,8 @@ class PipelineService : Service() {
                 .putExtra(EXTRA_NAME, name)
                 .putExtra(EXTRA_THREADS, settings.threads)
                 .putExtra(EXTRA_LANG, settings.language)
+                .putExtra(EXTRA_VOLUME, settings.originalVolume)
+                .putExtra(EXTRA_SPEED, settings.readingSpeed)
             // Gọi startService (app đang mở nên được phép); service tự chuyển sang chạy ngầm.
             // Nếu chuyển không được thì báo lỗi thay vì làm văng app.
             ctx.startService(i)
@@ -293,6 +299,8 @@ class PipelineService : Service() {
                 .putExtra(EXTRA_AUTO_DUB, autoDub)
                 .putExtra(EXTRA_THREADS, settings.threads)
                 .putExtra(EXTRA_LANG, settings.language)
+                .putExtra(EXTRA_VOLUME, settings.originalVolume)
+                .putExtra(EXTRA_SPEED, settings.readingSpeed)
             ctx.startService(i)
         }
 

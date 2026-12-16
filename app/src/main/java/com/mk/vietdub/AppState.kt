@@ -22,6 +22,10 @@ enum class Stage(val label: String) {
 
 data class RunSettings(
     val threads: Int = 4,
+    /** Âm lượng tiếng gốc khi có thuyết minh (0..1). */
+    val originalVolume: Float = 0.3f,
+    /** Tốc độ đọc cơ bản (1 = bình thường). */
+    val readingSpeed: Float = 1.0f,
     /** "" = tự nhận, hoặc en / ja / zh */
     val language: String = "",
 )
@@ -57,6 +61,8 @@ data class RunState(
     /** Video vừa tải về (content://), để màn hình chọn sẵn. */
     val downloadedUri: String? = null,
     val downloadLine: String = "",
+    /** Nếu đang làm tiếp video dở dang: mô tả phần đã xong lần trước. */
+    val resumedFrom: String? = null,
     val error: String? = null,
 ) {
     val running: Boolean

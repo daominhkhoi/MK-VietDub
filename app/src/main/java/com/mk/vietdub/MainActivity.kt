@@ -39,7 +39,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -68,7 +70,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Link được chia sẻ vào app (từ TikTok, Facebook...), chờ màn hình xử lý. */
 object SharedLink {
@@ -129,6 +135,10 @@ fun MainScreen() {
     var language by remember { mutableStateOf(prefs.getString("lang", "") ?: "") }
     var batteryOk by remember { mutableStateOf(isIgnoringBattery(ctx)) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var volume by remember { mutableStateOf(prefs.getFloat("volume", 0.3f)) }
+    var speed by remember { mutableStateOf(prefs.getFloat("speed", 1.0f)) }
+    var history by remember { mutableStateOf(History.load(ctx)) }
+    var pendingLabel by remember { mutableStateOf<String?>(null) }
     var crashReport by remember { mutableStateOf(Diag.pendingReport(ctx)) }
     var linkText by remember { mutableStateOf("") }
     var autoDub by remember { mutableStateOf(prefs.getBoolean("auto_dub", true)) }
@@ -179,7 +189,7 @@ fun MainScreen() {
         if (Build.VERSION.SDK_INT >= 33) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         PipelineService.download(
             ctx, url, autoDub && modelsReady,
-            RunSettings(threads = threads, language = language),
+            RunSettings(threads = threads, language = language, originalVolume = volume, readingSpeed = speed),
         )
     }
 
@@ -189,6 +199,22 @@ fun MainScreen() {
         SharedLink.pending.value = null
         linkText = url
         if (!AppState.run.value.running) startDownload(url)
+    }
+
+    LaunchedEffect(videoUri) {
+        pendingLabel = videoUri?.let { u ->
+            withContext(Dispatchers.IO) { runCatching { Pipeline.pendingLabel(ctx, u) }.getOrNull() }
+        }
+    }
+
+    // Xong một video thì cập nhật danh sách.
+    LaunchedEffect(run.stage) {
+        if (run.stage == Stage.DONE) history = History.load(ctx)
+        if (!run.running) {
+            pendingLabel = videoUri?.let { u ->
+                withContext(Dispatchers.IO) { runCatching { Pipeline.pendingLabel(ctx, u) }.getOrNull() }
+            }
+        }
     }
 
     // Video vừa tải về: chọn sẵn để thuyết minh.
@@ -292,7 +318,7 @@ fun MainScreen() {
         }
 
         // ---------- 3. Cài đặt ----------
-        Section("3. Cài đặt chạy thử") {
+        Section("3. Cài đặt") {
             Text("Ngôn ngữ trong video")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for ((code, label) in listOf("" to "Tự nhận", "en" to "Anh", "ja" to "Nhật", "zh" to "Trung")) {
@@ -304,7 +330,26 @@ fun MainScreen() {
                     )
                 }
             }
-            Text("Số luồng CPU (thử nhiều mức để so tốc độ)")
+            Text("Âm lượng tiếng gốc khi thuyết minh: ${(volume * 100).roundToInt()}%")
+            Slider(
+                value = volume,
+                onValueChange = { volume = (it * 20).roundToInt() / 20f },
+                onValueChangeFinished = { prefs.edit().putFloat("volume", volume).apply() },
+                valueRange = 0f..1f,
+                enabled = !run.running,
+            )
+            Text("Tốc độ đọc thuyết minh")
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((v, label) in listOf(0.9f to "Chậm", 1.0f to "Vừa", 1.15f to "Nhanh", 1.3f to "Rất nhanh")) {
+                    FilterChip(
+                        selected = abs(speed - v) < 0.01f,
+                        onClick = { speed = v; prefs.edit().putFloat("speed", v).apply() },
+                        label = { Text(label) },
+                        enabled = !run.running,
+                    )
+                }
+            }
+            Text("Số luồng CPU (nhiều hơn thường nhanh hơn, nhưng máy nóng hơn)")
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 for (n in listOf(2, 4, 6, 8)) {
                     FilterChip(
@@ -367,6 +412,18 @@ fun MainScreen() {
                 Text("Chọn video")
             }
             Text(if (videoName.isBlank()) "Chưa chọn video" else videoName, fontSize = 13.sp)
+            if (!run.running) {
+                pendingLabel?.let { label ->
+                    Text(
+                        "Video này đã làm dở ($label). Bấm Bắt đầu để làm tiếp.",
+                        fontSize = 13.sp, color = Color(0xFF2E7D32),
+                    )
+                    TextButton(onClick = {
+                        videoUri?.let { u -> scope.launch(Dispatchers.IO) { Pipeline.discardPending(ctx, u) } }
+                        pendingLabel = null
+                    }) { Text("Làm lại từ đầu") }
+                }
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     enabled = modelsReady && videoUri != null && !run.running,
@@ -378,7 +435,10 @@ fun MainScreen() {
                         }
                         PipelineService.start(
                             ctx, videoUri!!, videoName,
-                            RunSettings(threads = threads, language = language),
+                            RunSettings(
+                                threads = threads, language = language,
+                                originalVolume = volume, readingSpeed = speed,
+                            ),
                         )
                     },
                 ) { Text("Bắt đầu") }
@@ -397,6 +457,7 @@ fun MainScreen() {
                 }
                 val endMs = if (run.finishedAtMs > 0) run.finishedAtMs else nowMs
                 Text("Thời gian đã chạy: ${clock((endMs - run.startedAtMs) / 1000.0)}")
+                run.resumedFrom?.let { Text("Làm tiếp từ lần trước ($it)", fontSize = 13.sp, color = Color(0xFF2E7D32)) }
                 Text("Số câu nghe được: ${run.segmentsFound}" +
                     (if (run.translated > 0) " · đã dịch: ${run.translated}" else "") +
                     (if (run.spoken > 0) " · đã đọc: ${run.spoken}" else ""))
@@ -409,6 +470,28 @@ fun MainScreen() {
                 if (run.recent.isNotEmpty()) {
                     HorizontalDivider()
                     for (s in run.recent) SegmentRow(s)
+                }
+            }
+        }
+
+        // ---------- Danh sách video đã làm ----------
+        if (history.isNotEmpty()) {
+            Section("Video đã thuyết minh (${history.size})") {
+                for (h in history.take(30)) {
+                    HorizontalDivider()
+                    Text(h.videoName, fontWeight = FontWeight.Medium, fontSize = 14.sp)
+                    Text(
+                        "${dateText(h.time)} · video ${clock(h.videoSec)} · ${h.segments} câu · xử lý ${clock(h.totalSec)}",
+                        fontSize = 12.sp, color = Color.Gray,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { openVideo(ctx, Uri.parse(h.videoUri)) }) { Text("Xem") }
+                        OutlinedButton(onClick = { shareVideo(ctx, Uri.parse(h.videoUri)) }) { Text("Chia sẻ") }
+                        TextButton(onClick = {
+                            History.remove(ctx, h.time)
+                            history = History.load(ctx)
+                        }) { Text("Bỏ khỏi danh sách") }
+                    }
                 }
             }
         }
@@ -480,6 +563,8 @@ private fun SegmentRow(s: Segment) {
 }
 
 private fun mb(bytes: Long) = bytes / 1_000_000
+
+private fun dateText(ms: Long): String = SimpleDateFormat("dd/MM HH:mm", Locale.US).format(Date(ms))
 
 private fun openVideo(ctx: android.content.Context, uri: Uri) {
     val i = Intent(Intent.ACTION_VIEW)

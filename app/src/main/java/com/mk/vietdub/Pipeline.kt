@@ -2,6 +2,8 @@ package com.mk.vietdub
 
 import android.content.Context
 import android.net.Uri
+import android.os.StatFs
+import android.provider.OpenableColumns
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
@@ -16,6 +18,7 @@ import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.mk.vietdub.engine.AudioDecoder
 import com.mk.vietdub.engine.GoogleTranslate
+import com.mk.vietdub.engine.JobStore
 import com.mk.vietdub.engine.Models
 import com.mk.vietdub.engine.OutputVideo
 import com.mk.vietdub.engine.Segment
@@ -29,10 +32,17 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import java.io.File
 import java.util.Locale
+import kotlin.coroutines.CoroutineContext
 
 /**
- * Quy trình chạy thử: nghe lời thoại (VAD + SenseVoice) → dịch (HY-MT) → lưu phụ đề .srt
- * kèm báo cáo thời gian từng bước.
+ * Quy trình thuyết minh 1 video:
+ * 1. Nghe lời thoại (Silero VAD + SenseVoice)
+ * 2. Dịch sang tiếng Việt (Google Dịch offline)
+ * 3. Đọc thuyết minh (Piper) và canh theo thời gian
+ * 4. Trộn với tiếng gốc, ghép với hình gốc ra video mới
+ *
+ * Tiến độ được lưu sau mỗi bước (và trong lúc đọc), nên nếu app bị tắt giữa chừng,
+ * chạy lại cùng video sẽ làm tiếp từ chỗ dở.
  */
 class Pipeline(
     private val ctx: Context,
@@ -42,20 +52,101 @@ class Pipeline(
 ) {
     private val segments = ArrayList<Segment>()
     private var lastUiUpdate = 0L
+    private lateinit var coroutine: CoroutineContext
+    private lateinit var job: JobStore
+
+    private var videoSec = 0.0
+    private var listenSec = 0.0
+    private var asrSec = 0.0
+    private var loadMtSec = 0.0
+    private var translateSec = 0.0
+    private var speakSec = 0.0
+    private var renderSec = 0.0
+    private var spedUp = 0
+    private var maxSpeed = 1f
+    private var resumedFrom: String? = null
 
     private fun now() = System.nanoTime()
     private fun secs(fromNanos: Long) = (System.nanoTime() - fromNanos) / 1e9
 
     suspend fun run() {
         val totalStart = now()
-        val coroutine = currentCoroutineContext()
+        coroutine = currentCoroutineContext()
 
-        // ---------------- Bước 1: nghe lời thoại ----------------
+        val sizeBytes = videoSize()
+        job = JobStore(jobDir(ctx, uri.toString(), sizeBytes))
+        resumedFrom = job.progressLabel()
+        if (resumedFrom != null) {
+            Diag.step("Làm tiếp video đã làm dở: $resumedFrom")
+            AppState.update { it.copy(resumedFrom = resumedFrom) }
+        }
+        checkFreeSpace(sizeBytes)
+
+        listen()
+        translate()
+
+        // Lưu phụ đề ngay để lỡ bước sau lỗi thì vẫn có kết quả.
+        val base = videoName.substringBeforeLast('.').ifBlank { "video" }
+        Diag.step("Lưu phụ đề")
+        val outputs = mutableListOf(
+            Srt.saveToDownloads(ctx, "$base.vi.srt", Srt.vietnamese(segments), "application/x-subrip"),
+            Srt.saveToDownloads(ctx, "$base.song-ngu.srt", Srt.bilingual(segments), "application/x-subrip"),
+        )
+
+        speak()
+        val output = render(base)
+        outputs.add(0, output.displayPath)
+
+        // ---------------- Báo cáo ----------------
+        AppState.update { it.copy(stage = Stage.SAVING) }
+        val totalSec = secs(totalStart)
+        val reportText = buildReport(totalSec)
+        outputs.add(Srt.saveToDownloads(ctx, "$base.bao-cao.txt", reportText, "text/plain"))
+        job.delete()
+        History.add(
+            ctx,
+            HistoryItem(
+                time = System.currentTimeMillis(),
+                videoName = videoName,
+                videoUri = output.uri.toString(),
+                outputs = outputs,
+                videoSec = videoSec,
+                totalSec = totalSec,
+                segments = segments.size,
+            ),
+        )
+        Diag.step("Xong")
+        AppState.update {
+            it.copy(
+                stage = Stage.DONE,
+                progress = 1f,
+                finishedAtMs = System.currentTimeMillis(),
+                outputs = outputs,
+                videoUri = output.uri.toString(),
+                report = Report(
+                    videoSec, listenSec, asrSec, loadMtSec, translateSec, speakSec, renderSec,
+                    totalSec, segments.size, reportText,
+                ),
+            )
+        }
+    }
+
+    // ------------------------------------------------------------ Bước 1: nghe
+
+    private fun listen() {
+        if (job.listened) {
+            segments.addAll(job.loadSegments())
+            videoSec = job.videoSec
+            Diag.step("Bỏ qua bước nghe (đã có ${segments.size} câu)")
+            AppState.update {
+                it.copy(segmentsFound = segments.size, videoDurationSec = videoSec, recent = segments.takeLast(6))
+            }
+            return
+        }
         AppState.update { it.copy(stage = Stage.LISTENING, progress = 0f) }
         Diag.step("Nạp VAD")
         val listenStart = now()
         var asrNanos = 0L
-        var videoSec: Double
 
         val vad = Vad(
             assetManager = null,
@@ -74,24 +165,28 @@ class Pipeline(
             ),
         )
         Diag.step("Nạp SenseVoice (${settings.threads} luồng, ngôn ngữ='${settings.language}')")
-        val recognizer = OfflineRecognizer(
-            assetManager = null,
-            config = OfflineRecognizerConfig(
-                featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
-                modelConfig = OfflineModelConfig(
-                    senseVoice = OfflineSenseVoiceModelConfig(
-                        model = Models.file(ctx, Models.ASR).absolutePath,
-                        language = settings.language,
-                        useInverseTextNormalization = true,
+        val recognizer = try {
+            OfflineRecognizer(
+                assetManager = null,
+                config = OfflineRecognizerConfig(
+                    featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = 80),
+                    modelConfig = OfflineModelConfig(
+                        senseVoice = OfflineSenseVoiceModelConfig(
+                            model = Models.file(ctx, Models.ASR).absolutePath,
+                            language = settings.language,
+                            useInverseTextNormalization = true,
+                        ),
+                        tokens = Models.file(ctx, Models.ASR_TOKENS).absolutePath,
+                        numThreads = settings.threads,
+                        provider = "cpu",
+                        debug = false,
                     ),
-                    tokens = Models.file(ctx, Models.ASR_TOKENS).absolutePath,
-                    numThreads = settings.threads,
-                    provider = "cpu",
-                    debug = false,
                 ),
-            ),
-        )
-
+            )
+        } catch (e: Throwable) {
+            vad.release()
+            throw e
+        }
         Diag.step("Nạp model nghe OK")
         var firstAsr = true
         var firstChunk = true
@@ -108,7 +203,6 @@ class Pipeline(
                 val r = recognizer.getResult(stream)
                 stream.release()
                 asrNanos += System.nanoTime() - t0
-
                 if (firstAsr) {
                     Diag.step("Câu đầu OK: lang=${r.lang} '${r.text.take(40)}'")
                     firstAsr = false
@@ -159,30 +253,38 @@ class Pipeline(
             recognizer.release()
         }
         videoSec = decoder.durationUs / 1e6
+        listenSec = secs(listenStart)
+        asrSec = asrNanos / 1e9
         Diag.step("Nghe xong: ${segments.size} câu")
-        val listenSec = secs(listenStart)
         AppState.update { it.copy(videoDurationSec = videoSec, progress = 1f) }
+        if (segments.isEmpty()) throw IllegalStateException("Không nghe thấy lời thoại nào trong video")
 
-        if (segments.isEmpty()) {
-            throw IllegalStateException("Không nghe thấy lời thoại nào trong video")
+        job.videoSec = videoSec
+        job.listened = true
+        job.saveSegments(segments)
+        job.saveMeta()
+    }
+
+    // ------------------------------------------------------------ Bước 2: dịch
+
+    private fun translate() {
+        if (job.translated) {
+            Diag.step("Bỏ qua bước dịch (đã dịch xong)")
+            AppState.update { it.copy(translated = segments.size) }
+            return
         }
-
-        // ---------------- Bước 2: dịch (Google Dịch offline) ----------------
         AppState.update { it.copy(stage = Stage.LOADING_MT, progress = 0f, recent = emptyList()) }
         val loadStart = now()
         Diag.step("Chuẩn bị Google Dịch offline")
-        val session = GoogleTranslate.Session()
-        var loadMtSec = 0.0
-        val translateStart: Long
-        try {
+        GoogleTranslate.Session().use { session ->
             // Chuẩn bị sẵn bộ dịch cho thứ tiếng xuất hiện nhiều nhất (tải gói nếu thiếu).
             val mainLang = segments.groupingBy { it.lang }.eachCount().maxByOrNull { it.value }?.key ?: "en"
             session.translate("OK", GoogleTranslate.sourceFor(mainLang))
             loadMtSec = secs(loadStart)
-            Diag.step("Google Dịch sẵn sàng (${mainLang})")
+            Diag.step("Google Dịch sẵn sàng ($mainLang)")
 
             AppState.update { it.copy(stage = Stage.TRANSLATING, translated = 0) }
-            translateStart = now()
+            val translateStart = now()
             for (i in segments.indices) {
                 coroutine.ensureActive()
                 val seg = segments[i]
@@ -192,7 +294,7 @@ class Pipeline(
                         Diag.step("Câu ${i + 1} dịch lỗi: ${e.message}")
                         ""
                     }
-                    .ifBlank { "[chưa dịch được]" }
+                    .ifBlank { UNTRANSLATED }
                 if (i == 0) Diag.step("Dịch câu đầu OK: '${vi.take(40)}'")
                 val done = seg.copy(vi = vi)
                 segments[i] = done
@@ -204,24 +306,18 @@ class Pipeline(
                     )
                 }
             }
-        } finally {
-            session.close()
+            translateSec = secs(translateStart)
         }
-        val translateSec = secs(translateStart)
+        job.translated = true
+        job.saveSegments(segments)
+        job.saveMeta()
+    }
 
-        // Lưu phụ đề ngay để lỡ bước sau lỗi thì vẫn có kết quả.
-        val base = videoName.substringBeforeLast('.').ifBlank { "video" }
-        Diag.step("Lưu phụ đề")
-        val outputs = mutableListOf(
-            Srt.saveToDownloads(ctx, "$base.vi.srt", Srt.vietnamese(segments), "application/x-subrip"),
-            Srt.saveToDownloads(ctx, "$base.song-ngu.srt", Srt.bilingual(segments), "application/x-subrip"),
-        )
+    // ------------------------------------------------------------ Bước 3: đọc thuyết minh
 
-        // ---------------- Bước 3: đọc thuyết minh ----------------
-        AppState.update { it.copy(stage = Stage.SPEAKING, progress = 0f, spoken = 0) }
+    private fun speak() {
+        AppState.update { it.copy(stage = Stage.SPEAKING, progress = 0f, spoken = job.spokenCount) }
         val speakStart = now()
-        val workDir = File(ctx.cacheDir, "work").apply { mkdirs() }
-        val voiceFile = File(workDir, "voice.pcm")
         Diag.step("Nạp giọng đọc Piper")
         val tts = OfflineTts(
             assetManager = null,
@@ -240,52 +336,66 @@ class Pipeline(
                 maxNumSentences = 1,
             ),
         )
-        val ttsRate = tts.sampleRate()
-        Diag.step("Giọng đọc sẵn sàng (${ttsRate} Hz)")
-        var spedUp = 0
-        var maxSpeed = 1f
         try {
-            VoiceTrack(voiceFile, ttsRate, videoSec).use { track ->
-                var prevEnd = -1.0
-                for (i in segments.indices) {
+            val rate = tts.sampleRate()
+            if (job.voiceRate != rate) {
+                // Giọng đọc khác lần trước: đọc lại từ đầu.
+                job.voiceFile.delete()
+                job.spokenCount = 0
+                job.spokenPrevEnd = -1.0
+                job.voiceRate = rate
+                job.saveMeta()
+            }
+            Diag.step("Giọng đọc sẵn sàng ($rate Hz), bắt đầu từ câu ${job.spokenCount + 1}")
+            VoiceTrack(job.voiceFile, rate, videoSec).use { track ->
+                var prevEnd = job.spokenPrevEnd
+                for (i in job.spokenCount until segments.size) {
                     coroutine.ensureActive()
                     val seg = segments[i]
                     val text = seg.vi
-                    if (text.isBlank() || text.startsWith("[")) continue
-                    if (i == 0) Diag.step("Đọc câu đầu")
-                    val start = VoiceFit.startFor(seg.startSec, prevEnd)
-                    if (start >= videoSec) break
-                    val available = VoiceFit.availableFor(start, segments.getOrNull(i + 1)?.startSec, videoSec)
-                    var audio = VoiceFit.trimSilence(tts.generate(text, 0, 1f).samples, ttsRate)
-                    val speed = VoiceFit.speedFor(audio.size.toDouble() / ttsRate, available)
-                    if (speed > 1.001f) {
-                        audio = VoiceFit.trimSilence(tts.generate(text, 0, speed).samples, ttsRate)
-                        spedUp++
-                        maxSpeed = maxOf(maxSpeed, speed)
+                    if (text.isNotBlank() && text != UNTRANSLATED) {
+                        val start = VoiceFit.startFor(seg.startSec, prevEnd)
+                        if (start >= videoSec) break
+                        val available = VoiceFit.availableFor(start, segments.getOrNull(i + 1)?.startSec, videoSec)
+                        val base = settings.readingSpeed
+                        var audio = VoiceFit.trimSilence(tts.generate(text, 0, base).samples, rate)
+                        val extra = VoiceFit.speedFor(audio.size.toDouble() / rate, available)
+                        if (extra > 1.001f) {
+                            val speed = (base * extra).coerceAtMost(VoiceFit.MAX_SPEED * maxOf(1f, base))
+                            audio = VoiceFit.trimSilence(tts.generate(text, 0, speed).samples, rate)
+                            spedUp++
+                            maxSpeed = maxOf(maxSpeed, speed)
+                        }
+                        val written = track.write(start, audio)
+                        prevEnd = start + written
                     }
-                    val written = track.write(start, audio)
-                    prevEnd = start + written
-                    if (i == 0) Diag.step("Đọc câu đầu OK (${String.format(Locale.US, "%.1f", written)} giây)")
-                    AppState.update {
-                        it.copy(spoken = i + 1, progress = (i + 1).toFloat() / segments.size)
+                    AppState.update { it.copy(spoken = i + 1, progress = (i + 1).toFloat() / segments.size) }
+                    if ((i + 1) % 10 == 0 || i == segments.size - 1) {
+                        job.spokenCount = i + 1
+                        job.spokenPrevEnd = prevEnd
+                        job.saveMeta()
                     }
                 }
             }
         } finally {
             tts.release()
         }
-        val speakSec = secs(speakStart)
+        speakSec = secs(speakStart)
+    }
 
-        // ---------------- Bước 4: ghép video ----------------
+    // ------------------------------------------------------------ Bước 4: ghép video
+
+    private fun render(base: String): OutputVideo {
         AppState.update { it.copy(stage = Stage.RENDERING, progress = 0f) }
         val renderStart = now()
         Diag.step("Ghép video")
+        val workDir = File(ctx.cacheDir, "work").apply { mkdirs() }
         val output = OutputVideo.create(ctx, "$base.thuyet-minh.mp4")
         var hasVideo = false
         try {
             output.open(ctx).use { pfd ->
-                VoiceReader(voiceFile, ttsRate, VoiceTrack.samplesFor(videoSec, ttsRate)).use { reader ->
-                    hasVideo = VideoRenderer(ctx, uri, reader, ORIGINAL_GAIN, workDir).render(
+                VoiceReader(job.voiceFile, job.voiceRate, VoiceTrack.samplesFor(videoSec, job.voiceRate)).use { reader ->
+                    hasVideo = VideoRenderer(ctx, uri, reader, settings.originalVolume, workDir).render(
                         pfd.fileDescriptor,
                         onProgress = { p -> throttledProgress(p) },
                         isCancelled = { !coroutine.isActive },
@@ -298,33 +408,24 @@ class Pipeline(
             output.discard(ctx)
             throw e
         } finally {
-            voiceFile.delete()
             File(workDir, "audio.aac.bin").delete()
         }
-        val renderSec = secs(renderStart)
-        outputs.add(0, output.displayPath)
+        renderSec = secs(renderStart)
         Diag.step("Ghép video OK (có hình: $hasVideo)")
+        return output
+    }
 
-        // ---------------- Báo cáo ----------------
-        AppState.update { it.copy(stage = Stage.SAVING) }
-        val totalSec = secs(totalStart)
-        val reportText = buildReport(
-            videoSec, listenSec, asrNanos / 1e9, loadMtSec, translateSec, speakSec, renderSec, totalSec,
-            spedUp, maxSpeed,
-        )
-        outputs.add(Srt.saveToDownloads(ctx, "$base.bao-cao.txt", reportText, "text/plain"))
-        Diag.step("Xong")
-        AppState.update {
-            it.copy(
-                stage = Stage.DONE,
-                progress = 1f,
-                finishedAtMs = System.currentTimeMillis(),
-                outputs = outputs,
-                videoUri = output.uri.toString(),
-                report = Report(
-                    videoSec, listenSec, asrNanos / 1e9, loadMtSec, translateSec, speakSec, renderSec,
-                    totalSec, segments.size, reportText,
-                ),
+    // ------------------------------------------------------------ tiện ích
+
+    private fun videoSize(): Long = sizeOf(ctx, uri) ?: 0L
+
+    /** Cần chỗ cho: video mới (~ bằng video gốc) + rãnh giọng đọc + file tạm. */
+    private fun checkFreeSpace(videoBytes: Long) {
+        val free = runCatching { StatFs(ctx.getExternalFilesDir(null)!!.path).availableBytes }.getOrNull() ?: return
+        val need = (videoBytes * 1.2).toLong() + 300L * 1024 * 1024
+        if (free < need) {
+            throw IllegalStateException(
+                "Không đủ dung lượng trống: cần khoảng ${need / 1_000_000} MB, máy còn ${free / 1_000_000} MB",
             )
         }
     }
@@ -337,34 +438,27 @@ class Pipeline(
         }
     }
 
-    private fun buildReport(
-        videoSec: Double,
-        listenSec: Double,
-        asrSec: Double,
-        loadMtSec: Double,
-        translateSec: Double,
-        speakSec: Double,
-        renderSec: Double,
-        totalSec: Double,
-        spedUp: Int,
-        maxSpeed: Float,
-    ): String {
+    private fun buildReport(totalSec: Double): String {
         val langs = segments.groupingBy { it.lang.ifEmpty { "?" } }.eachCount()
             .entries.sortedByDescending { it.value }
             .joinToString(", ") { "${it.key}: ${it.value} câu" }
         val perVideoMinute = if (videoSec > 0) totalSec / (videoSec / 60.0) else 0.0
         val est100 = perVideoMinute * 100 / 60.0
         fun f(x: Double) = String.format(Locale.US, "%.1f", x)
+        val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
         return buildString {
-            val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
             appendLine("MK VietDub $version – báo cáo")
             appendLine("Video: $videoName")
             appendLine("Thời lượng video: ${Srt.time(videoSec).substringBefore(',')}")
             appendLine("Ngôn ngữ nhận ra: $langs")
-            appendLine("Cài đặt: ${settings.threads} luồng CPU, ngôn ngữ: ${settings.language.ifEmpty { "tự nhận" }}, dịch bằng Google Dịch offline")
+            appendLine(
+                "Cài đặt: ${settings.threads} luồng CPU, ngôn ngữ: ${settings.language.ifEmpty { "tự nhận" }}, " +
+                    "tiếng gốc ${(settings.originalVolume * 100).toInt()}%, tốc độ đọc ${f(settings.readingSpeed.toDouble())}",
+            )
+            resumedFrom?.let { appendLine("Làm tiếp từ lần trước ($it); thời gian dưới đây chỉ tính lần này") }
             appendLine("Số câu thoại: ${segments.size}")
             appendLine()
-            appendLine("Bước 1 – Tách âm + nghe lời thoại: ${f(listenSec)} giây (riêng model nghe: ${f(asrSec)} giây)")
+            appendLine("Bước 1 – Nghe lời thoại: ${f(listenSec)} giây (riêng model nghe: ${f(asrSec)} giây)")
             appendLine("Chuẩn bị bộ dịch: ${f(loadMtSec)} giây")
             appendLine("Bước 2 – Dịch: ${f(translateSec)} giây (trung bình ${f(translateSec / segments.size)} giây/câu)")
             appendLine("Bước 3 – Đọc thuyết minh: ${f(speakSec)} giây ($spedUp câu phải đọc nhanh hơn, nhanh nhất ${f(maxSpeed.toDouble())} lần)")
@@ -376,12 +470,34 @@ class Pipeline(
     }
 
     companion object {
-        /** Âm lượng tiếng gốc khi có thuyết minh (giữ nhỏ bên dưới). */
-        const val ORIGINAL_GAIN = 0.3f
         const val SAMPLE_RATE = 16000
         const val WINDOW = 512
+        const val UNTRANSLATED = "[chưa dịch được]"
 
         fun parseLang(raw: String): String =
             raw.removePrefix("<|").removeSuffix("|>").trim().lowercase(Locale.ROOT)
+
+        fun jobDir(ctx: Context, uri: String, sizeBytes: Long): File =
+            File(ctx.filesDir, "jobs/" + JobStore.keyFor(uri, sizeBytes))
+
+        private fun sizeOf(ctx: Context, uri: Uri): Long? = runCatching {
+            ctx.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else null
+            } ?: uri.path?.let { File(it).length() }
+        }.getOrNull()
+
+        /** Mô tả phần đã làm dở của video (nếu có), để hiện trên màn hình. */
+        fun pendingLabel(ctx: Context, uri: Uri): String? {
+            val size = sizeOf(ctx, uri) ?: return null
+            val dir = jobDir(ctx, uri.toString(), size)
+            if (!dir.exists()) return null
+            return JobStore(dir).progressLabel()
+        }
+
+        /** Xóa phần đã làm dở để lần sau làm lại từ đầu. */
+        fun discardPending(ctx: Context, uri: Uri) {
+            val size = sizeOf(ctx, uri) ?: return
+            jobDir(ctx, uri.toString(), size).deleteRecursively()
+        }
     }
 }
