@@ -3,6 +3,10 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 1.1.1
+- Bỏ mục **Video đã làm**. Kết quả vẫn lưu vào Thư viện của điện thoại.
+- Link TikTok/Facebook chỉ tải video về máy. Dùng **Bắt đầu thuyết minh** để thuyết minh video đã chọn.
+
 ## 1.1.0
 - **Đọc đúng tên riêng.** Trước đây giọng Việt bỏ qua (không đọc) mọi từ không có trong bảng phát âm, nên tên như "Yamada", "John" bị nuốt mất. Giờ:
   - Video **tiếng Anh**: tên và từ tiếng Anh còn giữ trong bản dịch được đọc bằng **giọng Mỹ** (Piper en_US lessac), phần còn lại vẫn giọng Việt, nối liền trong câu.
