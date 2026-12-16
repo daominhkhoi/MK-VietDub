@@ -3,6 +3,10 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 0.9.0 (bản ứng viên phát hành)
+- Kiểm thử mới trên máy ảo: tải video bằng yt-dlp từ máy chủ web chạy ngay trên máy ảo, lưu vào Thư viện và đọc lại được (kiểm tra cả bộ tải lẫn bước lưu video).
+- Tổng cộng 5 kiểm thử trên máy ảo + các kiểm thử đơn vị chạy mỗi lần build.
+
 ## 0.8.0
 - Giao diện gọn hơn: khi đã tải đủ model chỉ hiện 1 dòng "Đã tải đủ model" (bấm Chi tiết để xem); nhật ký các bước ẩn đi, chỉ hiện khi bấm xem hoặc khi có lỗi, có nút Sao chép.
 - Kiểm thử mới trên máy ảo: video đã nghe + dịch từ lần trước thì chạy lại phải bỏ qua 2 bước đó, làm tiếp và xóa tiến độ khi xong.
