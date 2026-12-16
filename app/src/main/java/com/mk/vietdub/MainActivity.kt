@@ -52,7 +52,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -460,40 +459,34 @@ private fun shareVideo(ctx: android.content.Context, uri: Uri) {
 private fun UpdateSection(enabled: Boolean) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var token by remember { mutableStateOf("") }
     var release by remember { mutableStateOf<AppUpdate.Release?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
 
+    suspend fun checkRelease(manual: Boolean) {
+        busy = true
+        if (manual) message = "Đang kiểm tra…"
+        try {
+            release = withContext(Dispatchers.IO) { AppUpdate.latest(ctx) }
+            message = release?.let { "Có bản mới ${it.tag}" }
+                ?: if (manual) "Bạn đang dùng bản mới nhất." else ""
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (manual) message = AppUpdate.errorMessage(e, "Không kiểm tra được cập nhật.")
+        } finally {
+            busy = false
+        }
+    }
+
+    LaunchedEffect(Unit) { checkRelease(manual = false) }
+
     Section("Cập nhật ứng dụng") {
         Text("Phiên bản hiện tại: ${appVersion(ctx)}")
-        OutlinedTextField(
-            value = token,
-            onValueChange = { token = it; release = null; message = "" },
-            label = { Text("Token GitHub chỉ đọc") },
-            singleLine = true,
-            visualTransformation = PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth(),
-            enabled = !busy,
-        )
-        OutlinedButton(enabled = enabled && !busy && token.isNotBlank(), onClick = {
-            busy = true
-            release = null
-            message = "Đang kiểm tra…"
-            val credential = token.trim()
-            scope.launch {
-                try {
-                    release = withContext(Dispatchers.IO) { AppUpdate.latest(ctx, credential) }
-                    message = release?.let { "Có bản mới ${it.tag}" } ?: "Bạn đang dùng bản mới nhất."
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    message = AppUpdate.errorMessage(e, "Không kiểm tra được cập nhật.")
-                } finally {
-                    busy = false
-                }
-            }
-        }) { Text("Kiểm tra cập nhật") }
+        OutlinedButton(
+            enabled = enabled && !busy,
+            onClick = { scope.launch { checkRelease(manual = true) } },
+        ) { Text("Kiểm tra cập nhật") }
         release?.let { next ->
             Button(enabled = enabled && !busy, onClick = {
                 if (!ctx.packageManager.canRequestPackageInstalls()) {
@@ -504,10 +497,9 @@ private fun UpdateSection(enabled: Boolean) {
                 } else {
                     busy = true
                     message = "Đang tải APK…"
-                    val credential = token.trim()
                     scope.launch {
                         try {
-                            val apk = withContext(Dispatchers.IO) { AppUpdate.download(ctx, next, credential) }
+                            val apk = withContext(Dispatchers.IO) { AppUpdate.download(ctx, next) }
                             AppUpdate.install(ctx, apk)
                             message = "Xác nhận cài đặt trong cửa sổ Android."
                         } catch (e: kotlinx.coroutines.CancellationException) {

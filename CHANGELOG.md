@@ -3,6 +3,9 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 1.3.0
+- Tự kiểm tra GitHub Releases khi mở ứng dụng. Bấm **Cập nhật** để tải và cài bản mới, không cần token.
+
 ## 1.2.0
 - Thay mục sao chép báo lỗi bằng kiểm tra và cài đặt bản mới từ GitHub Releases.
 - APK cập nhật lưu tạm trong app và được dọn sau khi cài thành công.

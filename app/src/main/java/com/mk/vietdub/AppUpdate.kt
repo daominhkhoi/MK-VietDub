@@ -23,8 +23,8 @@ internal object AppUpdate {
     fun errorMessage(error: Exception, fallback: String): String =
         (error as? UpdateError)?.message ?: fallback
 
-    fun latest(ctx: Context, token: String): Release? {
-        val json = request("$API/releases/latest", token, "application/vnd.github+json") { connection ->
+    fun latest(ctx: Context): Release? {
+        val json = request("$API/releases/latest", "application/vnd.github+json") { connection ->
             JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
         }
         val tag = json.getString("tag_name")
@@ -46,12 +46,12 @@ internal object AppUpdate {
     }
 
     @Synchronized
-    fun download(ctx: Context, release: Release, token: String): File {
+    fun download(ctx: Context, release: Release): File {
         val directory = File(ctx.cacheDir, "updates").apply { mkdirs() }
         val apk = File(directory, "update-${release.build}.apk")
         val partial = File.createTempFile("partial-", ".apk", directory)
         try {
-            request("$API/releases/assets/${release.id}", token, "application/octet-stream") { connection ->
+            request("$API/releases/assets/${release.id}", "application/octet-stream") { connection ->
                 connection.inputStream.use { input ->
                     partial.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
@@ -105,19 +105,20 @@ internal object AppUpdate {
     private fun versionCode(info: android.content.pm.PackageInfo): Long =
         if (Build.VERSION.SDK_INT >= 28) info.longVersionCode else info.versionCode.toLong()
 
-    private fun <T> request(address: String, token: String, accept: String, read: (HttpURLConnection) -> T): T {
+    private fun <T> request(address: String, accept: String, read: (HttpURLConnection) -> T): T {
         var url = URL(address)
-        repeat(5) { hop ->
+        repeat(5) {
             val host = url.host
             if (url.protocol != "https" || (host != "api.github.com" && !host.endsWith(".githubusercontent.com"))) {
                 throw UpdateError("GitHub trả về địa chỉ tải không hợp lệ.")
             }
             val connection = (url.openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects = false
+                useCaches = false
+                setRequestProperty("User-Agent", "MK-VietDub-Android")
                 connectTimeout = 15_000
                 readTimeout = 30_000
                 setRequestProperty("Accept", accept)
-                if (hop == 0) setRequestProperty("Authorization", "Bearer $token")
             }
             try {
                 when (connection.responseCode) {
@@ -126,7 +127,8 @@ internal object AppUpdate {
                         val location = connection.getHeaderField("Location") ?: throw IOException()
                         url = URL(url, location)
                     }
-                    401, 403, 404 -> throw UpdateError("GitHub chưa cho phép truy cập hoặc repo chưa có bản phát hành. Kiểm tra token và quyền Contents: Read-only.")
+                    403, 429 -> throw UpdateError("GitHub đang giới hạn truy cập. Hãy thử lại sau.")
+                    404 -> throw UpdateError("Chưa tìm thấy bản phát hành hoặc tệp APK.")
                     else -> throw UpdateError("GitHub tạm thời không trả về bản cập nhật.")
                 }
             } finally {

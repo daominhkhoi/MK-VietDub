@@ -73,6 +73,6 @@ Màn hình chính chỉ có một thẻ **Thuyết minh video**:
 
 ## Cập nhật trong ứng dụng
 
-Repo private cần [fine-grained token của GitHub](https://github.com/settings/personal-access-tokens/new). Chọn chủ sở hữu `daominhkhoi`, chỉ chọn repo `MK-VietDub`, và cấp **Contents: Read-only**. Dán token vào mục **Cập nhật ứng dụng**, bấm **Kiểm tra cập nhật** rồi bấm **Cập nhật** nếu có bản mới. Token chỉ dùng trong phiên mở màn hình.
+Ứng dụng tự kiểm tra bản phát hành mới trên GitHub khi mở. Bạn cũng có thể bấm **Kiểm tra cập nhật** bất cứ lúc nào khi app đang rảnh. Khi có bản mới, bấm **Cập nhật** để tải APK. Không cần đăng nhập GitHub.
 
 Lần đầu cập nhật, Android có thể yêu cầu cho phép MK VietDub cài ứng dụng từ nguồn này. Quay lại app, bấm **Cập nhật** và xác nhận cài đặt. Sau khi cài xong, app tự dọn APK mà nó đã tải. APK tải thủ công trong trình duyệt vẫn nằm trong thư mục Tải xuống.
