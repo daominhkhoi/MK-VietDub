@@ -3,6 +3,14 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 0.7.0
+- **Dịch sát nghĩa hơn**: ghép các đoạn bị cắt giữa câu (người nói ngập ngừng) thành câu trọn vẹn trước khi dịch và đọc.
+- Bấm thông báo "Đã xong" thì mở luôn video thuyết minh.
+- Lỗi tải video được giải thích dễ hiểu (video cần đăng nhập, link không hỗ trợ, mất mạng...).
+- Thêm mục "Hướng dẫn nhanh" trong app.
+- Giảm số lần kiểm tra gói Google Dịch (5 giây/lần) cho đỡ tốn pin.
+- Kiểm thử trên máy ảo (từ 0.6.0) đã chạy qua toàn bộ quy trình: nghe → dịch → đọc → ghép video.
+
 ## 0.6.0
 - **Làm tiếp khi bị ngắt**: tiến độ của từng video được lưu sau bước nghe, bước dịch và cứ mỗi 10 câu đọc. Chạy lại cùng video thì app bỏ qua phần đã xong. Có nút "Làm lại từ đầu".
 - **Kiểm tra dung lượng trống** trước khi chạy (cần khoảng 1,2 lần dung lượng video + 300 MB).

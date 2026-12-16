@@ -68,8 +68,14 @@ object Downloader {
             addOption("--no-mtime")
             addOption("--no-part")
         }
-        YoutubeDL.execute(req, PROCESS_ID) { progress, _, line ->
-            onProgress((progress / 100f).coerceIn(0f, 1f), line)
+        try {
+            YoutubeDL.execute(req, PROCESS_ID) { progress, _, line ->
+                onProgress((progress / 100f).coerceIn(0f, 1f), line)
+            }
+        } catch (e: YoutubeDL.CanceledException) {
+            throw e
+        } catch (e: Exception) {
+            throw IllegalStateException(friendlyError(e.message ?: ""), e)
         }
 
         val file = dir.listFiles()
@@ -80,6 +86,20 @@ object Downloader {
             saveToGallery(ctx, file)
         } finally {
             file.delete()
+        }
+    }
+
+    /** Đổi lỗi của yt-dlp sang lời giải thích dễ hiểu. */
+    fun friendlyError(raw: String): String {
+        val m = raw.lowercase()
+        return when {
+            "login" in m || "cookies" in m || "log in" in m || "private" in m ->
+                "Video này cần đăng nhập hoặc không công khai, app chỉ tải được video công khai."
+            "unsupported url" in m -> "Link này chưa được hỗ trợ."
+            "unable to download webpage" in m || "timed out" in m || "network" in m ->
+                "Không kết nối được tới trang web, kiểm tra mạng rồi thử lại."
+            "requested format is not available" in m -> "Không tìm thấy định dạng video phù hợp."
+            else -> "Tải video lỗi: " + raw.lines().lastOrNull { it.contains("ERROR") }.orEmpty().ifBlank { raw.take(300) }
         }
     }
 

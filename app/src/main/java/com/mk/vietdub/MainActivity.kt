@@ -152,10 +152,15 @@ fun MainScreen() {
 
     // Cập nhật trạng thái tải model + đồng hồ mỗi giây.
     LaunchedEffect(Unit) {
+        var tick = 0
         while (true) {
-            googleLangs = withContext(Dispatchers.IO) {
-                runCatching { GoogleTranslate.downloadedLanguages() }.getOrNull()
-            } ?: googleLangs
+            // Hỏi gói Google Dịch thưa hơn (5 giây/lần), trừ khi đang tải.
+            if (tick % 5 == 0 || googleBusy || googleLangs == null) {
+                googleLangs = withContext(Dispatchers.IO) {
+                    runCatching { GoogleTranslate.downloadedLanguages() }.getOrNull()
+                } ?: googleLangs
+            }
+            tick++
             modelStatus = Models.poll(ctx)
             batteryOk = isIgnoringBattery(ctx)
             nowMs = System.currentTimeMillis()
@@ -534,6 +539,18 @@ fun MainScreen() {
                     fontSize = 12.sp, color = Color.Gray,
                 )
             }
+        }
+        Section("Hướng dẫn nhanh") {
+            Text(
+                "• Lần đầu: bấm Tải model ở mục 1 (nên dùng Wi-Fi) và cho phép chạy ngầm ở mục 2.\n" +
+                    "• Tải từ TikTok/Facebook: bấm Chia sẻ trong app đó → chọn MK VietDub, hoặc dán link ở mục 4.\n" +
+                    "• Video có sẵn: chọn ở mục 5 rồi bấm Bắt đầu.\n" +
+                    "• Có thể tắt màn hình, app vẫn chạy và báo tiến độ trên thanh thông báo. " +
+                    "Nếu bị ngắt, mở lại và bấm Bắt đầu để làm tiếp.\n" +
+                    "• Kết quả: video trong Thư viện (Movies/MK-VietDub), phụ đề trong Download/MK-VietDub.\n" +
+                    "• Facebook chỉ tải được video công khai.",
+                fontSize = 13.sp,
+            )
         }
         Spacer(Modifier.height(24.dp))
     }

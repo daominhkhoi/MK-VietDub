@@ -22,6 +22,7 @@ import com.mk.vietdub.engine.JobStore
 import com.mk.vietdub.engine.Models
 import com.mk.vietdub.engine.OutputVideo
 import com.mk.vietdub.engine.Segment
+import com.mk.vietdub.engine.SentenceMerge
 import com.mk.vietdub.engine.Srt
 import com.mk.vietdub.engine.VideoRenderer
 import com.mk.vietdub.engine.VoiceFit
@@ -258,6 +259,13 @@ class Pipeline(
         Diag.step("Nghe xong: ${segments.size} câu")
         AppState.update { it.copy(videoDurationSec = videoSec, progress = 1f) }
         if (segments.isEmpty()) throw IllegalStateException("Không nghe thấy lời thoại nào trong video")
+
+        // Ghép các đoạn bị cắt giữa câu để dịch đúng nghĩa hơn.
+        val merged = SentenceMerge.merge(segments)
+        if (merged.size != segments.size) Diag.step("Ghép ${segments.size} đoạn thành ${merged.size} câu")
+        segments.clear()
+        segments.addAll(merged)
+        AppState.update { it.copy(segmentsFound = segments.size) }
 
         job.videoSec = videoSec
         job.listened = true

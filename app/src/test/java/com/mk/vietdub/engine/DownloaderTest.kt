@@ -25,4 +25,16 @@ class DownloaderTest {
         assertNull(Downloader.extractUrl("không có link"))
         assertNull(Downloader.extractUrl(null))
     }
+
+    @Test
+    fun `loi can dang nhap duoc giai thich de hieu`() {
+        val msg = Downloader.friendlyError("ERROR: [facebook] 123: This video is only available for registered users. Use --cookies")
+        assertEquals("Video này cần đăng nhập hoặc không công khai, app chỉ tải được video công khai.", msg)
+    }
+
+    @Test
+    fun `loi khac giu dong ERROR`() {
+        val msg = Downloader.friendlyError("WARNING: x\nERROR: [tiktok] abc: something broke")
+        assertEquals("Tải video lỗi: ERROR: [tiktok] abc: something broke", msg)
+    }
 }

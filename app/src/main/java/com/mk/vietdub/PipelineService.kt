@@ -247,8 +247,20 @@ class PipelineService : Service() {
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
-            .setContentIntent(openAppIntent())
+            .setContentIntent(resultIntent(state) ?: openAppIntent())
             .build()
+    }
+
+    /** Bấm vào thông báo "xong" thì mở luôn video thuyết minh. */
+    private fun resultIntent(state: RunState): PendingIntent? {
+        if (state.stage != Stage.DONE) return null
+        val uri = (state.videoUri ?: state.downloadedUri)?.let(Uri::parse) ?: return null
+        val view = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, "video/mp4")
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        return PendingIntent.getActivity(
+            this, 2, view, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
     }
 
     private fun createChannels() {
