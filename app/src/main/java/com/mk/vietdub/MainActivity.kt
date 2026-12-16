@@ -139,6 +139,8 @@ fun MainScreen() {
     var speed by remember { mutableStateOf(prefs.getFloat("speed", 1.0f)) }
     var history by remember { mutableStateOf(History.load(ctx)) }
     var pendingLabel by remember { mutableStateOf<String?>(null) }
+    var showModels by remember { mutableStateOf(false) }
+    var showLog by remember { mutableStateOf(false) }
     var crashReport by remember { mutableStateOf(Diag.pendingReport(ctx)) }
     var linkText by remember { mutableStateOf("") }
     var autoDub by remember { mutableStateOf(prefs.getBoolean("auto_dub", true)) }
@@ -263,6 +265,13 @@ fun MainScreen() {
 
         // ---------- 1. Model ----------
         Section("1. Tải model (khoảng 420 MB, chỉ tải 1 lần)") {
+            if (modelsReady && !showModels) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Đã tải đủ model", color = Color(0xFF2E7D32), modifier = Modifier.weight(1f))
+                    TextButton(onClick = { showModels = true }) { Text("Chi tiết") }
+                }
+                return@Section
+            }
             for (m in Models.ALL) {
                 val st = modelStatus[m.key] ?: ModelStatus.Missing
                 Text(m.label, fontWeight = FontWeight.Medium)
@@ -504,8 +513,16 @@ fun MainScreen() {
         // ---------- Nhật ký ----------
         if (diagLog.isNotEmpty()) {
             Section("Nhật ký các bước") {
-                SelectionContainer {
-                    Text(diagLog.takeLast(15).joinToString("\n"), fontSize = 11.sp, lineHeight = 14.sp)
+                if (showLog || run.stage == Stage.ERROR) {
+                    SelectionContainer {
+                        Text(diagLog.takeLast(20).joinToString("\n"), fontSize = 11.sp, lineHeight = 14.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { copyText(ctx, diagLog.joinToString("\n")) }) { Text("Sao chép") }
+                        TextButton(onClick = { showLog = false }) { Text("Ẩn") }
+                    }
+                } else {
+                    TextButton(onClick = { showLog = true }) { Text("Xem nhật ký (dùng khi báo lỗi)") }
                 }
             }
         }

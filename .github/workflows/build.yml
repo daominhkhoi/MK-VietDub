@@ -111,7 +111,8 @@ jobs:
           tag_name: v${{ env.APP_VERSION }}-b${{ github.run_number }}
           target_commitish: ${{ github.sha }}
           name: MK VietDub ${{ env.APP_VERSION }} (build ${{ github.run_number }})
-          prerelease: true
+          # Bản 0.x là thử nghiệm; từ 1.0.0 trở đi là bản chính thức (hiện ở mục "Latest").
+          prerelease: ${{ startsWith(env.APP_VERSION, '0.') }}
           files: out/*.apk
           body: |
             Tải file .apk bên dưới về điện thoại và mở để cài (cài đè bản cũ được).

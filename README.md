@@ -1,33 +1,64 @@
 # MK VietDub
 
-App Android cá nhân: tải video Facebook/TikTok và thuyết minh tiếng Việt, xử lý hoàn toàn trên điện thoại (không cần mạng sau khi tải model).
+App Android cá nhân: **tải video Facebook/TikTok** và **thuyết minh tiếng Việt** cho video tiếng Anh, Nhật, Trung. Mọi bước chạy ngay trên điện thoại, miễn phí, không cần mạng sau khi đã tải model (trừ khi tải video).
+
+## Cài đặt
+
+1. Vào mục **Releases** của repo, mở bản mới nhất, tải file `MK-VietDub-<phiên bản>-b<số build>.apk` về điện thoại.
+2. Mở file để cài. Nếu máy hỏi, cho phép cài ứng dụng từ nguồn không xác định.
+3. Bản mới cài đè lên bản cũ được, model đã tải vẫn giữ nguyên.
+
+## Dùng lần đầu
+
+1. **Tải model** (mục 1, khoảng 420 MB, nên dùng Wi-Fi): nghe lời thoại, giọng đọc tiếng Việt và gói Google Dịch offline. Có thể thoát app, máy vẫn tải tiếp.
+2. **Cho phép chạy ngầm** (mục 2). Trên máy Xiaomi/Poco nên vào thêm: Cài đặt > Ứng dụng > MK VietDub > Tiết kiệm pin > **Không hạn chế**.
+
+## Cách dùng
+
+- **Video TikTok/Facebook:** trong app TikTok/Facebook bấm **Chia sẻ → MK VietDub** (app tự tải), hoặc dán link vào mục 4. Nếu bật "Tải xong thì thuyết minh luôn", app làm tiếp phần thuyết minh.
+- **Video có sẵn trong máy:** chọn ở mục 5 rồi bấm **Bắt đầu**.
+- Có thể tắt màn hình; tiến độ hiện trên thanh thông báo, bấm **Dừng** ở đó để dừng.
+- Bị ngắt giữa chừng (tắt app, hết pin…)? Mở lại, chọn đúng video, bấm Bắt đầu: app **làm tiếp** từ chỗ dở.
+
+## Kết quả
+
+| File | Nơi lưu |
+|---|---|
+| Video thuyết minh `<tên>.thuyet-minh.mp4` | Thư viện, thư mục `Movies/MK-VietDub` |
+| Video tải về từ TikTok/Facebook | `Movies/MK-VietDub` |
+| Phụ đề tiếng Việt `.vi.srt` và song ngữ `.song-ngu.srt` | `Download/MK-VietDub` |
+| Báo cáo thời gian `.bao-cao.txt` | `Download/MK-VietDub` |
+
+## Cài đặt trong app
+
+- **Ngôn ngữ trong video:** Tự nhận / Anh / Nhật / Trung.
+- **Âm lượng tiếng gốc** khi thuyết minh: 0–100% (mặc định 30%).
+- **Tốc độ đọc:** Chậm / Vừa / Nhanh / Rất nhanh. Câu dài hơn khoảng trống còn được đọc nhanh thêm (tối đa 1,5 lần).
+- **Số luồng CPU:** nhiều hơn thường nhanh hơn nhưng máy nóng hơn.
+
+## Gặp lỗi
+
+- App báo **Lỗi**: bấm "Sao chép lỗi + nhật ký" và gửi cho người phát triển.
+- App **văng**: mở lại, mục "Lần trước app bị tắt bất thường" ở đầu màn hình có nút **Sao chép**.
+- Facebook chỉ tải được **video công khai**.
 
 ## Cách hoạt động
 
-Chạy ngầm (foreground service), hiện tiến độ trên thanh thông báo:
+1. **Nghe lời thoại:** Silero VAD tách đoạn có tiếng nói, SenseVoice nhận lời qua [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Các đoạn bị cắt giữa câu được ghép lại.
+2. **Dịch:** Google Dịch offline (ML Kit).
+3. **Đọc thuyết minh:** giọng Piper vi_VN vais1000 (sherpa-onnx), có đọc số và ngày tháng; tự đọc nhanh hơn khi câu dài.
+4. **Ghép video:** trộn giọng đọc với tiếng gốc, mã hóa AAC, ghép với hình gốc (không mã hóa lại hình nên nhanh và giữ chất lượng).
+5. **Tải video:** [yt-dlp](https://github.com/yt-dlp/yt-dlp) qua [youtubedl-android](https://github.com/yausername/youtubedl-android), tự cập nhật tối đa 1 lần/ngày.
 
-1. **Nghe lời thoại**: Silero VAD tách đoạn có tiếng nói, SenseVoice nhận lời (Anh, Nhật, Trung, Hàn, Quảng Đông) qua [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx).
-2. **Dịch sang tiếng Việt**: Google Dịch offline (ML Kit).
-3. **Đọc thuyết minh**: giọng Piper vi_VN vais1000 (sherpa-onnx), tự đọc nhanh hơn khi câu dài (tối đa 1,5 lần).
-4. **Ghép video**: trộn giọng đọc với tiếng gốc (giữ 30%), mã hóa AAC, ghép với hình gốc (không mã hóa lại hình).
+## Phát triển
 
-Kết quả:
+- Phiên bản ghi trong `version.properties` (MAJOR.MINOR.PATCH); lịch sử thay đổi trong `CHANGELOG.md`.
+- Mỗi lần đẩy code lên `main`, GitHub Actions:
+  - chạy kiểm thử đơn vị (`testReleaseUnitTest`) rồi build APK arm64 và đăng lên Releases;
+  - chạy kiểm thử trên **máy ảo Android** (x86_64, Android 15): trọn quy trình trên video mẫu tiếng Anh, làm tiếp video dở dang, ghép video, khởi động yt-dlp.
+- Khóa ký APK: nếu repo có secret `MK_KEYSTORE_B64` (file .jks mã hóa base64) và `MK_KEYSTORE_PASSWORD` thì dùng khóa đó. Nếu không, CI tự tạo khóa và giữ trong cache của GitHub Actions; cache bị xóa nếu 7 ngày liền không build, khi đó phải gỡ app cũ trước khi cài bản mới.
 
-- `Movies/MK-VietDub/<tên video>.thuyet-minh.mp4`: video thuyết minh
-- `Download/MK-VietDub/<tên video>.vi.srt` và `.song-ngu.srt`: phụ đề
-- `Download/MK-VietDub/<tên video>.bao-cao.txt`: thời gian từng bước
-
-Lịch sử phiên bản: xem `CHANGELOG.md`.
-
-## Build
-
-Mỗi lần đẩy code lên nhánh `main`, GitHub Actions tự build APK (chỉ cho chip arm64) và đăng ở mục **Releases**.
-
-- Mỗi lần build đều chạy kiểm thử tự động (`testReleaseUnitTest`) trước khi đóng gói APK.
-- sherpa-onnx dùng file AAR bản `2.0.4`, tải trong bước build.
-- Khóa ký APK: nếu repo có secret `MK_KEYSTORE_B64` (file .jks mã hóa base64) và `MK_KEYSTORE_PASSWORD` thì dùng khóa đó; nếu không, CI tự tạo khóa và giữ trong cache của GitHub Actions (cache bị xóa nếu 7 ngày không build).
-
-## Model (app tự tải ở lần đầu, khoảng 420 MB)
+### Model (app tự tải)
 
 | Model | Nguồn |
 |---|---|

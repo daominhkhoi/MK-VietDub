@@ -3,6 +3,12 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 0.8.0
+- Giao diện gọn hơn: khi đã tải đủ model chỉ hiện 1 dòng "Đã tải đủ model" (bấm Chi tiết để xem); nhật ký các bước ẩn đi, chỉ hiện khi bấm xem hoặc khi có lỗi, có nút Sao chép.
+- Kiểm thử mới trên máy ảo: video đã nghe + dịch từ lần trước thì chạy lại phải bỏ qua 2 bước đó, làm tiếp và xóa tiến độ khi xong.
+- README viết lại thành hướng dẫn sử dụng đầy đủ.
+- Từ bản 1.0.0, bản phát hành trên GitHub không còn đánh dấu "thử nghiệm".
+
 ## 0.7.0
 - **Dịch sát nghĩa hơn**: ghép các đoạn bị cắt giữa câu (người nói ngập ngừng) thành câu trọn vẹn trước khi dịch và đọc.
 - Bấm thông báo "Đã xong" thì mở luôn video thuyết minh.
