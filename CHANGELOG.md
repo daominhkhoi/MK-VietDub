@@ -3,6 +3,9 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 1.3.1
+- Khôi phục lớp MkApp để sửa lỗi văng ngay khi mở ứng dụng. Nếu đang dùng 1.2.0 hoặc 1.3.0, tải APK và cài đè trực tiếp.
+
 ## 1.3.0
 - Tự kiểm tra GitHub Releases khi mở ứng dụng. Bấm **Cập nhật** để tải và cài bản mới, không cần token.
 
