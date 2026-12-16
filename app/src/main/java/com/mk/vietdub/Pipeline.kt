@@ -7,17 +7,27 @@ import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.mk.vietdub.engine.AudioDecoder
 import com.mk.vietdub.engine.GoogleTranslate
 import com.mk.vietdub.engine.Models
+import com.mk.vietdub.engine.OutputVideo
 import com.mk.vietdub.engine.Segment
 import com.mk.vietdub.engine.Srt
+import com.mk.vietdub.engine.VideoRenderer
+import com.mk.vietdub.engine.VoiceFit
+import com.mk.vietdub.engine.VoiceReader
+import com.mk.vietdub.engine.VoiceTrack
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
+import java.io.File
 import java.util.Locale
 
 /**
@@ -199,17 +209,110 @@ class Pipeline(
         }
         val translateSec = secs(translateStart)
 
-        // ---------------- Lưu kết quả ----------------
-        AppState.update { it.copy(stage = Stage.SAVING) }
-        Diag.step("Lưu phụ đề")
+        // Lưu phụ đề ngay để lỡ bước sau lỗi thì vẫn có kết quả.
         val base = videoName.substringBeforeLast('.').ifBlank { "video" }
-        val totalSec = secs(totalStart)
-        val reportText = buildReport(videoSec, listenSec, asrNanos / 1e9, loadMtSec, translateSec, totalSec)
-        val outputs = listOf(
+        Diag.step("Lưu phụ đề")
+        val outputs = mutableListOf(
             Srt.saveToDownloads(ctx, "$base.vi.srt", Srt.vietnamese(segments), "application/x-subrip"),
             Srt.saveToDownloads(ctx, "$base.song-ngu.srt", Srt.bilingual(segments), "application/x-subrip"),
-            Srt.saveToDownloads(ctx, "$base.bao-cao.txt", reportText, "text/plain"),
         )
+
+        // ---------------- Bước 3: đọc thuyết minh ----------------
+        AppState.update { it.copy(stage = Stage.SPEAKING, progress = 0f, spoken = 0) }
+        val speakStart = now()
+        val workDir = File(ctx.cacheDir, "work").apply { mkdirs() }
+        val voiceFile = File(workDir, "voice.pcm")
+        Diag.step("Nạp giọng đọc Piper")
+        val tts = OfflineTts(
+            assetManager = null,
+            config = OfflineTtsConfig(
+                model = OfflineTtsModelConfig(
+                    vits = OfflineTtsVitsModelConfig(
+                        model = Models.voiceModel(ctx).absolutePath,
+                        lexicon = Models.file(ctx, Models.TTS_LEXICON).absolutePath,
+                        tokens = Models.voiceTokens(ctx).absolutePath,
+                    ),
+                    numThreads = settings.threads,
+                    debug = false,
+                    provider = "cpu",
+                ),
+                ruleFsts = Models.normalizerFst(ctx).absolutePath,
+                maxNumSentences = 1,
+            ),
+        )
+        val ttsRate = tts.sampleRate()
+        Diag.step("Giọng đọc sẵn sàng (${ttsRate} Hz)")
+        var spedUp = 0
+        var maxSpeed = 1f
+        try {
+            VoiceTrack(voiceFile, ttsRate, videoSec).use { track ->
+                var prevEnd = -1.0
+                for (i in segments.indices) {
+                    coroutine.ensureActive()
+                    val seg = segments[i]
+                    val text = seg.vi
+                    if (text.isBlank() || text.startsWith("[")) continue
+                    if (i == 0) Diag.step("Đọc câu đầu")
+                    val start = VoiceFit.startFor(seg.startSec, prevEnd)
+                    if (start >= videoSec) break
+                    val available = VoiceFit.availableFor(start, segments.getOrNull(i + 1)?.startSec, videoSec)
+                    var audio = VoiceFit.trimSilence(tts.generate(text, 0, 1f).samples, ttsRate)
+                    val speed = VoiceFit.speedFor(audio.size.toDouble() / ttsRate, available)
+                    if (speed > 1.001f) {
+                        audio = VoiceFit.trimSilence(tts.generate(text, 0, speed).samples, ttsRate)
+                        spedUp++
+                        maxSpeed = maxOf(maxSpeed, speed)
+                    }
+                    val written = track.write(start, audio)
+                    prevEnd = start + written
+                    if (i == 0) Diag.step("Đọc câu đầu OK (${String.format(Locale.US, "%.1f", written)} giây)")
+                    AppState.update {
+                        it.copy(spoken = i + 1, progress = (i + 1).toFloat() / segments.size)
+                    }
+                }
+            }
+        } finally {
+            tts.release()
+        }
+        val speakSec = secs(speakStart)
+
+        // ---------------- Bước 4: ghép video ----------------
+        AppState.update { it.copy(stage = Stage.RENDERING, progress = 0f) }
+        val renderStart = now()
+        Diag.step("Ghép video")
+        val output = OutputVideo.create(ctx, "$base.thuyet-minh.mp4")
+        var hasVideo = false
+        try {
+            output.open(ctx).use { pfd ->
+                VoiceReader(voiceFile, ttsRate, VoiceTrack.samplesFor(videoSec, ttsRate)).use { reader ->
+                    hasVideo = VideoRenderer(ctx, uri, reader, ORIGINAL_GAIN, workDir).render(
+                        pfd.fileDescriptor,
+                        onProgress = { p -> throttledProgress(p) },
+                        isCancelled = { !coroutine.isActive },
+                    )
+                }
+            }
+            coroutine.ensureActive()
+            output.publish(ctx)
+        } catch (e: Throwable) {
+            output.discard(ctx)
+            throw e
+        } finally {
+            voiceFile.delete()
+            File(workDir, "audio.aac.bin").delete()
+        }
+        val renderSec = secs(renderStart)
+        outputs.add(0, output.displayPath)
+        Diag.step("Ghép video OK (có hình: $hasVideo)")
+
+        // ---------------- Báo cáo ----------------
+        AppState.update { it.copy(stage = Stage.SAVING) }
+        val totalSec = secs(totalStart)
+        val reportText = buildReport(
+            videoSec, listenSec, asrNanos / 1e9, loadMtSec, translateSec, speakSec, renderSec, totalSec,
+            spedUp, maxSpeed,
+        )
+        outputs.add(Srt.saveToDownloads(ctx, "$base.bao-cao.txt", reportText, "text/plain"))
         Diag.step("Xong")
         AppState.update {
             it.copy(
@@ -217,9 +320,10 @@ class Pipeline(
                 progress = 1f,
                 finishedAtMs = System.currentTimeMillis(),
                 outputs = outputs,
+                videoUri = output.uri.toString(),
                 report = Report(
-                    videoSec, listenSec, asrNanos / 1e9, loadMtSec, translateSec, totalSec,
-                    segments.size, reportText,
+                    videoSec, listenSec, asrNanos / 1e9, loadMtSec, translateSec, speakSec, renderSec,
+                    totalSec, segments.size, reportText,
                 ),
             )
         }
@@ -239,7 +343,11 @@ class Pipeline(
         asrSec: Double,
         loadMtSec: Double,
         translateSec: Double,
+        speakSec: Double,
+        renderSec: Double,
         totalSec: Double,
+        spedUp: Int,
+        maxSpeed: Float,
     ): String {
         val langs = segments.groupingBy { it.lang.ifEmpty { "?" } }.eachCount()
             .entries.sortedByDescending { it.value }
@@ -248,7 +356,8 @@ class Pipeline(
         val est100 = perVideoMinute * 100 / 60.0
         fun f(x: Double) = String.format(Locale.US, "%.1f", x)
         return buildString {
-            appendLine("MK VietDub – báo cáo chạy thử")
+            val version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
+            appendLine("MK VietDub $version – báo cáo")
             appendLine("Video: $videoName")
             appendLine("Thời lượng video: ${Srt.time(videoSec).substringBefore(',')}")
             appendLine("Ngôn ngữ nhận ra: $langs")
@@ -258,13 +367,17 @@ class Pipeline(
             appendLine("Bước 1 – Tách âm + nghe lời thoại: ${f(listenSec)} giây (riêng model nghe: ${f(asrSec)} giây)")
             appendLine("Chuẩn bị bộ dịch: ${f(loadMtSec)} giây")
             appendLine("Bước 2 – Dịch: ${f(translateSec)} giây (trung bình ${f(translateSec / segments.size)} giây/câu)")
+            appendLine("Bước 3 – Đọc thuyết minh: ${f(speakSec)} giây ($spedUp câu phải đọc nhanh hơn, nhanh nhất ${f(maxSpeed.toDouble())} lần)")
+            appendLine("Bước 4 – Ghép video: ${f(renderSec)} giây")
             appendLine("Tổng cộng: ${f(totalSec)} giây (${f(totalSec / 60)} phút)")
             appendLine("=> Mỗi phút video cần ${f(perVideoMinute)} giây xử lý")
-            appendLine("=> Ước tính video 1h40: khoảng ${f(est100)} phút (chưa gồm bước đọc thuyết minh)")
+            appendLine("=> Ước tính video 1h40: khoảng ${f(est100)} phút")
         }
     }
 
     companion object {
+        /** Âm lượng tiếng gốc khi có thuyết minh (giữ nhỏ bên dưới). */
+        const val ORIGINAL_GAIN = 0.3f
         const val SAMPLE_RATE = 16000
         const val WINDOW = 512
 

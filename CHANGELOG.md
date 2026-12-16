@@ -3,6 +3,15 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 0.3.0
+- **Thuyết minh tiếng Việt**: đọc bản dịch bằng giọng Piper (vi_VN vais1000) chạy ngay trên máy, có đọc số và ngày tháng.
+- Câu đọc dài hơn khoảng trống thì đọc nhanh hơn (tối đa 1,5 lần); nếu vẫn dài thì lấn sang khoảng lặng phía sau, không đè lên câu khác.
+- Tiếng gốc được giữ nhỏ bên dưới (30%).
+- **Xuất video mới** vào Thư viện (Movies/MK-VietDub): chép nguyên hình gốc, chỉ thay âm thanh, nên nhanh và giữ chất lượng.
+- Nút "Xem video" và "Chia sẻ" sau khi xong.
+- Phụ đề được lưu ngay sau bước dịch, lỡ bước sau lỗi vẫn có phụ đề.
+- Kiểm thử mới: canh thời gian giọng đọc, trộn âm thanh, rãnh giọng đọc, giải nén an toàn.
+
 ## 0.2.0
 - Đổi bộ dịch sang **Google Dịch offline (ML Kit)**: nhanh hơn rất nhiều so với HY-MT, mỗi gói ngôn ngữ khoảng 30 MB.
 - Bỏ model HY-MT (1,1 GB) và thư viện llama.cpp; app tự xóa file model cũ trên máy.

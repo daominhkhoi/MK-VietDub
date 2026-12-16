@@ -4,6 +4,8 @@ import android.app.DownloadManager
 import android.content.Context
 import android.net.Uri
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /** Một file model cần tải về máy. */
 data class ModelFile(
@@ -13,6 +15,10 @@ data class ModelFile(
     val urls: List<String>,
     val approxBytes: Long,
     val minBytes: Long,
+    /** File nén .tar.bz2: sau khi tải sẽ giải nén, rồi kiểm tra các file trong [checkFiles]. */
+    val archive: Boolean = false,
+    /** Đường dẫn (tính từ thư mục models) phải có sau khi giải nén; file đầu tiên phải >= minBytes. */
+    val checkFiles: List<String> = emptyList(),
 )
 
 data class DownloadInfo(
@@ -66,7 +72,49 @@ object Models {
         minBytes = 50_000,
     )
 
-    val ALL = listOf(VAD, ASR, ASR_TOKENS)
+    private const val SHERPA_TTS = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models"
+    const val VOICE_DIR = "vits-piper-vi_VN-vais1000-medium"
+
+    val TTS_VOICE = ModelFile(
+        key = "tts_voice",
+        label = "Giọng đọc tiếng Việt (Piper vais1000)",
+        fileName = "$VOICE_DIR.tar.bz2",
+        urls = listOf("$SHERPA_TTS/$VOICE_DIR.tar.bz2"),
+        approxBytes = 65_000_000,
+        minBytes = 20_000_000,
+        archive = true,
+        checkFiles = listOf("$VOICE_DIR/vi_VN-vais1000-medium.onnx", "$VOICE_DIR/tokens.txt"),
+    )
+
+    val TTS_LEXICON = ModelFile(
+        key = "tts_lexicon",
+        label = "Cách đọc tiếng Việt (lexicon)",
+        fileName = "lexicon-vi.txt",
+        urls = listOf("$SHERPA_TTS/lexicon-vi.txt"),
+        approxBytes = 2_000_000,
+        minBytes = 50_000,
+    )
+
+    val TTS_NORMALIZER = ModelFile(
+        key = "tts_tn",
+        label = "Đọc số, ngày tháng tiếng Việt",
+        fileName = "vietnamese-tn.tar.bz2",
+        urls = listOf("$SHERPA_TTS/vietnamese-tn.tar.bz2"),
+        approxBytes = 1_000_000,
+        minBytes = 1_000,
+        archive = true,
+        checkFiles = listOf("vietnamese-tn/vietnamese_tn.fst"),
+    )
+
+    val ALL = listOf(VAD, ASR, ASR_TOKENS, TTS_VOICE, TTS_LEXICON, TTS_NORMALIZER)
+
+    fun voiceModel(ctx: Context) = File(dir(ctx), TTS_VOICE.checkFiles[0])
+    fun voiceTokens(ctx: Context) = File(dir(ctx), TTS_VOICE.checkFiles[1])
+    fun normalizerFst(ctx: Context) = File(dir(ctx), TTS_NORMALIZER.checkFiles[0])
+
+    private val extractor = Executors.newSingleThreadExecutor()
+    private val extracting = ConcurrentHashMap<String, Boolean>()
+    private val extractErrors = ConcurrentHashMap<String, String>()
 
     private const val PREFS = "models"
 
@@ -78,8 +126,31 @@ object Models {
     private fun partFile(ctx: Context, m: ModelFile): File = File(dir(ctx), m.fileName + ".download")
 
     fun isReady(ctx: Context, m: ModelFile): Boolean {
+        if (m.archive) {
+            val files = m.checkFiles.map { File(dir(ctx), it) }
+            return files.all { it.exists() && it.length() > 0 } && files[0].length() >= m.minBytes
+        }
         val f = file(ctx, m)
         return f.exists() && f.length() >= m.minBytes
+    }
+
+    /** Giải nén file .tar.bz2 đã tải (chạy nền, mỗi lần một file). */
+    private fun startExtract(ctx: Context, m: ModelFile) {
+        if (extracting.putIfAbsent(m.key, true) != null) return
+        extractErrors.remove(m.key)
+        val app = ctx.applicationContext
+        extractor.execute {
+            try {
+                Archive.extractTarBz2(file(app, m), dir(app)) { name -> !name.contains("espeak-ng-data") }
+                if (isReady(app, m)) file(app, m).delete()
+                else extractErrors[m.key] = "Giải nén xong nhưng thiếu file"
+            } catch (e: Throwable) {
+                extractErrors[m.key] = "Giải nén lỗi: ${e.message}"
+                file(app, m).delete()
+            } finally {
+                extracting.remove(m.key)
+            }
+        }
     }
 
     fun allReady(ctx: Context): Boolean = ALL.all { isReady(ctx, it) }
@@ -92,6 +163,7 @@ object Models {
     fun startMissing(ctx: Context) {
         for (m in ALL) {
             if (isReady(ctx, m)) continue
+            if (m.archive && (extracting.containsKey(m.key) || file(ctx, m).exists())) continue
             val id = prefs(ctx).getLong("id_${m.key}", -1L)
             if (id >= 0) {
                 val info = query(ctx, id)
@@ -145,6 +217,21 @@ object Models {
                 result[m.key] = ModelStatus.Ready
                 continue
             }
+            if (m.archive) {
+                if (extracting.containsKey(m.key)) {
+                    result[m.key] = ModelStatus.Extracting
+                    continue
+                }
+                extractErrors[m.key]?.let {
+                    result[m.key] = ModelStatus.Failed(it)
+                    continue
+                }
+                if (file(ctx, m).exists() && file(ctx, m).length() >= 1000) {
+                    startExtract(ctx, m)
+                    result[m.key] = ModelStatus.Extracting
+                    continue
+                }
+            }
             val id = prefs(ctx).getLong("id_${m.key}", -1L)
             if (id < 0) {
                 result[m.key] = ModelStatus.Missing
@@ -162,6 +249,15 @@ object Models {
                     if (part.exists()) {
                         dest.delete()
                         part.renameTo(dest)
+                    }
+                    if (m.archive) {
+                        if (dest.exists()) startExtract(ctx, m)
+                        result[m.key] = if (dest.exists() || extracting.containsKey(m.key)) {
+                            ModelStatus.Extracting
+                        } else {
+                            ModelStatus.Failed(extractErrors[m.key] ?: "Không thấy file đã tải")
+                        }
+                        continue
                     }
                     result[m.key] = if (isReady(ctx, m)) {
                         ModelStatus.Ready
@@ -205,8 +301,10 @@ object Models {
 
     /** Xóa lượt tải lỗi để có thể bấm tải lại từ đầu. */
     fun resetFailed(ctx: Context) {
+        extractErrors.clear()
         for (m in ALL) {
             if (isReady(ctx, m)) continue
+            if (m.archive && (extracting.containsKey(m.key) || file(ctx, m).exists())) continue
             val id = prefs(ctx).getLong("id_${m.key}", -1L)
             if (id >= 0) {
                 val info = query(ctx, id)
@@ -222,6 +320,7 @@ object Models {
 sealed class ModelStatus {
     data object Missing : ModelStatus()
     data object Ready : ModelStatus()
+    data object Extracting : ModelStatus()
     data class Downloading(val fraction: Float, val done: Long, val total: Long) : ModelStatus()
     data class Failed(val message: String) : ModelStatus()
 }

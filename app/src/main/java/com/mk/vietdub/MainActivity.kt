@@ -153,7 +153,7 @@ fun MainScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("MK VietDub", fontSize = 26.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-        Text("Bản thử ${appVersion(ctx)}: đo tốc độ nghe + dịch ngay trên điện thoại", color = Color.Gray)
+        Text("Bản ${appVersion(ctx)}: thuyết minh tiếng Việt cho video, chạy ngay trên điện thoại", color = Color.Gray)
 
         // ---------- Báo lỗi lần trước ----------
         crashReport?.let { report ->
@@ -176,7 +176,7 @@ fun MainScreen() {
         }
 
         // ---------- 1. Model ----------
-        Section("1. Tải model (khoảng 350 MB, chỉ tải 1 lần)") {
+        Section("1. Tải model (khoảng 420 MB, chỉ tải 1 lần)") {
             for (m in Models.ALL) {
                 val st = modelStatus[m.key] ?: ModelStatus.Missing
                 Text(m.label, fontWeight = FontWeight.Medium)
@@ -188,6 +188,7 @@ fun MainScreen() {
                         Text("${mb(st.done)} / ${mb(st.total)} MB", fontSize = 12.sp, color = Color.Gray)
                     }
                     is ModelStatus.Failed -> Text(st.message, color = MaterialTheme.colorScheme.error)
+                    ModelStatus.Extracting -> Text("Đang giải nén…", color = Color.Gray)
                 }
                 Spacer(Modifier.height(4.dp))
             }
@@ -298,7 +299,8 @@ fun MainScreen() {
                 val endMs = if (run.finishedAtMs > 0) run.finishedAtMs else nowMs
                 Text("Thời gian đã chạy: ${clock((endMs - run.startedAtMs) / 1000.0)}")
                 Text("Số câu nghe được: ${run.segmentsFound}" +
-                    if (run.translated > 0) " · đã dịch: ${run.translated}" else "")
+                    (if (run.translated > 0) " · đã dịch: ${run.translated}" else "") +
+                    (if (run.spoken > 0) " · đã đọc: ${run.spoken}" else ""))
                 run.error?.let {
                     Text("Lỗi: $it", color = MaterialTheme.colorScheme.error)
                     OutlinedButton(onClick = { copyText(ctx, "Lỗi: $it\n\n" + diagLog.joinToString("\n")) }) {
@@ -328,16 +330,25 @@ fun MainScreen() {
                 Text("Nghe lời thoại: ${clock(r.listenSec)}")
                 Text("Chuẩn bị bộ dịch: ${clock(r.loadMtSec)}")
                 Text("Dịch: ${clock(r.translateSec)} (${fmt(r.translateSec / r.segments)} giây/câu)")
+                Text("Đọc thuyết minh: ${clock(r.speakSec)}")
+                Text("Ghép video: ${clock(r.renderSec)}")
                 Text("Tổng: ${clock(r.totalSec)}", fontWeight = FontWeight.Bold)
                 if (r.videoSec > 0) {
                     val est = r.totalSec / r.videoSec * 100.0
-                    Text("Ước tính video 1h40: khoảng ${est.toInt()} phút (chưa gồm đọc thuyết minh)")
+                    Text("Ước tính video 1h40: khoảng ${est.toInt()} phút")
+                }
+                run.videoUri?.let { v ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { openVideo(ctx, Uri.parse(v)) }) { Text("Xem video") }
+                        OutlinedButton(onClick = { shareVideo(ctx, Uri.parse(v)) }) { Text("Chia sẻ") }
+                    }
                 }
                 HorizontalDivider()
                 Text("File đã lưu:", fontWeight = FontWeight.Medium)
                 for (p in run.outputs) Text(p, fontSize = 13.sp)
                 Text(
-                    "Mở video bằng VLC hoặc MX Player rồi chọn thêm phụ đề từ thư mục Download/MK-VietDub để xem bản dịch.",
+                    "Video thuyết minh nằm trong Thư viện (thư mục Movies/MK-VietDub). " +
+                        "Phụ đề nằm trong Download/MK-VietDub.",
                     fontSize = 12.sp, color = Color.Gray,
                 )
             }
@@ -370,6 +381,23 @@ private fun SegmentRow(s: Segment) {
 }
 
 private fun mb(bytes: Long) = bytes / 1_000_000
+
+private fun openVideo(ctx: android.content.Context, uri: Uri) {
+    val i = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, "video/mp4")
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    runCatching { ctx.startActivity(i) }
+}
+
+private fun shareVideo(ctx: android.content.Context, uri: Uri) {
+    val send = Intent(Intent.ACTION_SEND)
+        .setType("video/mp4")
+        .putExtra(Intent.EXTRA_STREAM, uri)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    runCatching {
+        ctx.startActivity(Intent.createChooser(send, "Chia sẻ video").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
 
 private fun copyText(ctx: android.content.Context, text: String) {
     ctx.getSystemService(ClipboardManager::class.java)

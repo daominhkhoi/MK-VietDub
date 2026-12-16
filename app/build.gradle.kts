@@ -99,5 +99,8 @@ dependencies {
     // Google Dịch offline (cùng model với chế độ offline của app Google Dịch).
     implementation("com.google.mlkit:translate:17.0.3")
 
+    // Giải nén gói giọng đọc .tar.bz2
+    implementation("org.apache.commons:commons-compress:1.27.1")
+
     testImplementation("junit:junit:4.13.2")
 }

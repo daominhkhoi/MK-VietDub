@@ -8,10 +8,12 @@ import kotlinx.coroutines.flow.update
 enum class Stage(val label: String) {
     IDLE("Chưa chạy"),
     PREPARING("Đang chuẩn bị"),
-    LISTENING("Bước 1/2: Đang nghe lời thoại"),
+    LISTENING("Bước 1/4: Đang nghe lời thoại"),
     LOADING_MT("Đang chuẩn bị Google Dịch"),
-    TRANSLATING("Bước 2/2: Đang dịch sang tiếng Việt"),
-    SAVING("Đang lưu phụ đề"),
+    TRANSLATING("Bước 2/4: Đang dịch sang tiếng Việt"),
+    SPEAKING("Bước 3/4: Đang đọc thuyết minh"),
+    RENDERING("Bước 4/4: Đang ghép video"),
+    SAVING("Đang lưu"),
     DONE("Xong"),
     CANCELLED("Đã dừng"),
     ERROR("Lỗi"),
@@ -29,6 +31,8 @@ data class Report(
     val asrSec: Double,
     val loadMtSec: Double,
     val translateSec: Double,
+    val speakSec: Double,
+    val renderSec: Double,
     val totalSec: Double,
     val segments: Int,
     val text: String,
@@ -46,11 +50,15 @@ data class RunState(
     val recent: List<Segment> = emptyList(),
     val report: Report? = null,
     val outputs: List<String> = emptyList(),
+    /** content:// của video thuyết minh (để mở xem), nếu có. */
+    val videoUri: String? = null,
+    val spoken: Int = 0,
     val error: String? = null,
 ) {
     val running: Boolean
         get() = stage in setOf(
-            Stage.PREPARING, Stage.LISTENING, Stage.LOADING_MT, Stage.TRANSLATING, Stage.SAVING,
+            Stage.PREPARING, Stage.LISTENING, Stage.LOADING_MT, Stage.TRANSLATING,
+            Stage.SPEAKING, Stage.RENDERING, Stage.SAVING,
         )
 }
 
