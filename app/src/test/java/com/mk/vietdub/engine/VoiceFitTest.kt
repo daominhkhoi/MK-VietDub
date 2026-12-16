@@ -48,4 +48,21 @@ class VoiceFitTest {
         assertEquals((-32768).toShort(), VoiceFit.mix(-30000, -1f, 1f))
         assertEquals(3000.toShort(), VoiceFit.mix(10000, 0f, 0.3f))
     }
+
+    @Test
+    fun `noi cac doan giong doc co khoang nghi`() {
+        val out = VoiceFit.join(listOf(floatArrayOf(1f, 1f), floatArrayOf(2f)), sampleRate = 100, gapSec = 0.03)
+        assertEquals(listOf(1f, 1f, 0f, 0f, 0f, 2f), out.toList())
+        assertEquals(0, VoiceFit.join(emptyList(), 100).size)
+    }
+
+    @Test
+    fun `doi tan so mau`() {
+        val same = floatArrayOf(0f, 1f)
+        assertTrue(VoiceFit.resample(same, 22050, 22050) === same)
+        val up = VoiceFit.resample(floatArrayOf(0f, 1f, 0f, -1f), 8000, 16000)
+        assertEquals(8, up.size)
+        assertEquals(0.5f, up[1], 1e-6f)
+        assertEquals(2, VoiceFit.resample(floatArrayOf(0f, 1f, 0f, -1f), 16000, 8000).size)
+    }
 }

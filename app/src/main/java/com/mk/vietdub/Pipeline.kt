@@ -18,12 +18,15 @@ import com.k2fsa.sherpa.onnx.Vad
 import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.mk.vietdub.engine.AudioDecoder
 import com.mk.vietdub.engine.GoogleTranslate
+import com.mk.vietdub.engine.HanViet
 import com.mk.vietdub.engine.JobStore
 import com.mk.vietdub.engine.LanguageLock
 import com.mk.vietdub.engine.Models
+import com.mk.vietdub.engine.NameReader
 import com.mk.vietdub.engine.OutputVideo
 import com.mk.vietdub.engine.Segment
 import com.mk.vietdub.engine.SentenceMerge
+import com.mk.vietdub.engine.SpeechPart
 import com.mk.vietdub.engine.Srt
 import com.mk.vietdub.engine.VideoRenderer
 import com.mk.vietdub.engine.VoiceFit
@@ -67,6 +70,8 @@ class Pipeline(
     private var spedUp = 0
     private var maxSpeed = 1f
     private var resumedFrom: String? = null
+    private var namedSentences = 0
+    private var englishParts = 0
 
     private fun now() = System.nanoTime()
     private fun secs(fromNanos: Long) = (System.nanoTime() - fromNanos) / 1e9
@@ -86,6 +91,8 @@ class Pipeline(
 
         listen()
         translate()
+        val names = nameReader()
+        applyHanViet(names)
 
         // Lưu phụ đề ngay để lỡ bước sau lỗi thì vẫn có kết quả.
         val base = videoName.substringBeforeLast('.').ifBlank { "video" }
@@ -95,7 +102,7 @@ class Pipeline(
             Srt.saveToDownloads(ctx, "$base.song-ngu.srt", Srt.bilingual(segments), "application/x-subrip"),
         )
 
-        speak()
+        speak(names)
         val output = render(base)
         outputs.add(0, output.displayPath)
 
@@ -358,29 +365,101 @@ class Pipeline(
         job.saveMeta()
     }
 
+    // ------------------------------------------------------------ tên riêng
+
+    /** Bộ xử lý tên riêng: bảng phát âm Việt/Anh và bảng Hán Việt chỉ nạp khi cần. */
+    private fun nameReader(): NameReader {
+        val viWords = lazy { loadLexiconWords(Models.file(ctx, Models.TTS_LEXICON)) }
+        val enFile = Models.file(ctx, Models.TTS_LEXICON_EN)
+        val enWords = if (englishVoiceReady()) lazy { loadLexiconWords(enFile) } else null
+        val needHanViet = segments.any { NameReader.isChinese(it.lang) }
+        val hanViet = if (needHanViet) {
+            runCatching { HanViet.load(ctx.assets.open("hanviet.tsv").bufferedReader()) }
+                .onFailure { Diag.step("Không nạp được bảng Hán Việt: ${it.message}") }
+                .getOrNull()
+        } else null
+        return NameReader(
+            isVi = { viWords.value.contains(it) },
+            isEn = enWords?.let { w -> { word: String -> w.value.contains(word) } },
+            hanViet = hanViet,
+        )
+    }
+
+    private fun englishVoiceReady(): Boolean =
+        Models.voiceEnModel(ctx).isFile && Models.voiceEnTokens(ctx).isFile &&
+            Models.file(ctx, Models.TTS_LEXICON_EN).isFile
+
+    /** Video tiếng Trung: đổi tên pinyin trong bản dịch sang âm Hán Việt (cả phụ đề). */
+    private fun applyHanViet(names: NameReader) {
+        if (segments.none { NameReader.isChinese(it.lang) }) return
+        var changed = 0
+        for (i in segments.indices) {
+            val seg = segments[i]
+            if (seg.vi.isBlank() || seg.vi == UNTRANSLATED) continue
+            val out = names.subtitle(seg.vi, seg.lang, seg.text)
+            if (out != seg.vi) {
+                segments[i] = seg.copy(vi = out)
+                changed++
+            }
+        }
+        Diag.step("Đổi tên sang Hán Việt: $changed câu")
+    }
+
     // ------------------------------------------------------------ Bước 3: đọc thuyết minh
 
-    private fun speak() {
-        AppState.update { it.copy(stage = Stage.SPEAKING, progress = 0f, spoken = job.spokenCount) }
-        val speakStart = now()
-        Diag.step("Nạp giọng đọc Piper")
-        val tts = OfflineTts(
+    private fun newTts(model: File, tokens: File, lexicon: File, ruleFsts: String): OfflineTts =
+        OfflineTts(
             assetManager = null,
             config = OfflineTtsConfig(
                 model = OfflineTtsModelConfig(
                     vits = OfflineTtsVitsModelConfig(
-                        model = Models.voiceModel(ctx).absolutePath,
-                        lexicon = Models.file(ctx, Models.TTS_LEXICON).absolutePath,
-                        tokens = Models.voiceTokens(ctx).absolutePath,
+                        model = model.absolutePath,
+                        lexicon = lexicon.absolutePath,
+                        tokens = tokens.absolutePath,
                     ),
                     numThreads = settings.threads,
                     debug = false,
                     provider = "cpu",
                 ),
-                ruleFsts = Models.normalizerFst(ctx).absolutePath,
+                ruleFsts = ruleFsts,
                 maxNumSentences = 1,
             ),
         )
+
+    /** Đọc từng đoạn bằng đúng giọng rồi nối lại (cùng tần số mẫu [rate]). */
+    private fun synth(parts: List<SpeechPart>, speed: Float, vi: OfflineTts, rate: Int, english: () -> OfflineTts?): FloatArray {
+        if (parts.size == 1 && !parts[0].english) {
+            return VoiceFit.trimSilence(vi.generate(parts[0].text, 0, speed).samples, rate)
+        }
+        val pieces = parts.mapNotNull { p ->
+            val engine = (if (p.english) english() else null) ?: vi
+            val audio = engine.generate(p.text, 0, speed).samples
+            val resampled = VoiceFit.resample(audio, engine.sampleRate(), rate)
+            VoiceFit.trimSilence(resampled, rate).takeIf { it.isNotEmpty() }
+        }
+        return VoiceFit.join(pieces, rate)
+    }
+
+    private fun speak(names: NameReader) {
+        AppState.update { it.copy(stage = Stage.SPEAKING, progress = 0f, spoken = job.spokenCount) }
+        val speakStart = now()
+        Diag.step("Nạp giọng đọc Piper")
+        val tts = newTts(
+            Models.voiceModel(ctx), Models.voiceTokens(ctx), Models.file(ctx, Models.TTS_LEXICON),
+            Models.normalizerFst(ctx).absolutePath,
+        )
+        var enTts: OfflineTts? = null
+        var enFailed = !englishVoiceReady()
+        val english: () -> OfflineTts? = {
+            if (enTts == null && !enFailed) {
+                Diag.step("Nạp giọng Mỹ (đọc tên tiếng Anh)")
+                enTts = runCatching {
+                    newTts(Models.voiceEnModel(ctx), Models.voiceEnTokens(ctx), Models.file(ctx, Models.TTS_LEXICON_EN), "")
+                }.onFailure { Diag.step("Không nạp được giọng Mỹ: ${it.message}") }.getOrNull()
+                enFailed = enTts == null
+            }
+            enTts
+        }
         try {
             val rate = tts.sampleRate()
             if (job.voiceRate != rate) {
@@ -403,11 +482,15 @@ class Pipeline(
                         if (start >= videoSec) break
                         val available = VoiceFit.availableFor(start, segments.getOrNull(i + 1)?.startSec, videoSec)
                         val base = settings.readingSpeed
-                        var audio = VoiceFit.trimSilence(tts.generate(text, 0, base).samples, rate)
+                        val parts = runCatching { names.speech(text, seg.lang, seg.text) }
+                            .getOrElse { listOf(SpeechPart(text, false)) }
+                        if (parts.size > 1 || parts[0].text != text) namedSentences++
+                        englishParts += parts.count { it.english }
+                        var audio = synth(parts, base, tts, rate, english)
                         val extra = VoiceFit.speedFor(audio.size.toDouble() / rate, available)
                         if (extra > 1.001f) {
                             val speed = (base * extra).coerceAtMost(VoiceFit.MAX_SPEED * maxOf(1f, base))
-                            audio = VoiceFit.trimSilence(tts.generate(text, 0, speed).samples, rate)
+                            audio = synth(parts, speed, tts, rate, english)
                             spedUp++
                             maxSpeed = maxOf(maxSpeed, speed)
                         }
@@ -424,8 +507,10 @@ class Pipeline(
             }
         } finally {
             tts.release()
+            enTts?.release()
         }
         speakSec = secs(speakStart)
+        Diag.step("Tên riêng/từ nước ngoài: $namedSentences câu, $englishParts đoạn giọng Mỹ")
     }
 
     // ------------------------------------------------------------ Bước 4: ghép video
@@ -507,6 +592,7 @@ class Pipeline(
             appendLine("Chuẩn bị bộ dịch: ${f(loadMtSec)} giây")
             appendLine("Bước 2 – Dịch: ${f(translateSec)} giây (trung bình ${f(translateSec / segments.size)} giây/câu)")
             appendLine("Bước 3 – Đọc thuyết minh: ${f(speakSec)} giây ($spedUp câu phải đọc nhanh hơn, nhanh nhất ${f(maxSpeed.toDouble())} lần)")
+            appendLine("Tên riêng/từ nước ngoài: $namedSentences câu ($englishParts đoạn đọc giọng Mỹ)")
             appendLine("Bước 4 – Ghép video: ${f(renderSec)} giây")
             appendLine("Tổng cộng: ${f(totalSec)} giây (${f(totalSec / 60)} phút)")
             appendLine("=> Mỗi phút video cần ${f(perVideoMinute)} giây xử lý")
@@ -515,6 +601,19 @@ class Pipeline(
     }
 
     companion object {
+        /** Các từ có trong file lexicon ("từ || phiên âm"), chữ thường. */
+        fun loadLexiconWords(file: File): Set<String> {
+            val out = HashSet<String>(200_000)
+            file.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    if (line.isEmpty() || line.startsWith("#")) continue
+                    val end = line.indexOf(" ||").takeIf { it > 0 } ?: line.indexOf(' ').takeIf { it > 0 } ?: continue
+                    out += NameReader.lower(line.substring(0, end))
+                }
+            }
+            return out
+        }
+
         const val SAMPLE_RATE = 16000
         const val WINDOW = 512
         const val UNTRANSLATED = "[chưa dịch được]"

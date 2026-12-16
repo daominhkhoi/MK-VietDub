@@ -46,6 +46,37 @@ object VoiceFit {
         return samples.copyOfRange(from, to)
     }
 
+    /** Đổi tần số mẫu (nội suy tuyến tính), dùng khi 2 giọng đọc khác tần số. */
+    fun resample(samples: FloatArray, from: Int, to: Int): FloatArray {
+        if (from == to || samples.isEmpty() || from <= 0 || to <= 0) return samples
+        val n = max(1, (samples.size.toLong() * to / from).toInt())
+        val out = FloatArray(n)
+        val step = from.toDouble() / to
+        for (i in 0 until n) {
+            val pos = i * step
+            val k = pos.toInt().coerceAtMost(samples.size - 1)
+            val frac = (pos - k).toFloat()
+            val next = samples[min(k + 1, samples.size - 1)]
+            out[i] = samples[k] + (next - samples[k]) * frac
+        }
+        return out
+    }
+
+    /** Nối các đoạn giọng đọc của một câu, chèn khoảng nghỉ ngắn giữa các đoạn. */
+    fun join(pieces: List<FloatArray>, sampleRate: Int, gapSec: Double = 0.06): FloatArray {
+        if (pieces.isEmpty()) return FloatArray(0)
+        if (pieces.size == 1) return pieces[0]
+        val gap = (gapSec * sampleRate).roundToInt()
+        val out = FloatArray(pieces.sumOf { it.size } + gap * (pieces.size - 1))
+        var pos = 0
+        for ((i, p) in pieces.withIndex()) {
+            if (i > 0) pos += gap
+            p.copyInto(out, pos)
+            pos += p.size
+        }
+        return out
+    }
+
     /** Trộn 1 mẫu tiếng gốc (16-bit) với 1 mẫu giọng đọc (-1..1), có giới hạn để không rè. */
     fun mix(original: Int, voice: Float, originalGain: Float): Short {
         val v = original * originalGain + voice * 32767f

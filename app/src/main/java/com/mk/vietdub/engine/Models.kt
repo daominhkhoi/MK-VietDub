@@ -106,10 +106,35 @@ object Models {
         checkFiles = listOf("vietnamese-tn/vietnamese_tn.fst"),
     )
 
-    val ALL = listOf(VAD, ASR, ASR_TOKENS, TTS_VOICE, TTS_LEXICON, TTS_NORMALIZER)
+    const val VOICE_EN_DIR = "vits-piper-en_US-lessac-medium"
+
+    /** Giọng Mỹ: đọc tên riêng, từ tiếng Anh còn giữ nguyên trong bản dịch. */
+    val TTS_VOICE_EN = ModelFile(
+        key = "tts_voice_en",
+        label = "Giọng đọc tiếng Anh (Piper lessac)",
+        fileName = "$VOICE_EN_DIR.tar.bz2",
+        urls = listOf("$SHERPA_TTS/$VOICE_EN_DIR.tar.bz2"),
+        approxBytes = 67_000_000,
+        minBytes = 20_000_000,
+        archive = true,
+        checkFiles = listOf("$VOICE_EN_DIR/en_US-lessac-medium.onnx", "$VOICE_EN_DIR/tokens.txt"),
+    )
+
+    val TTS_LEXICON_EN = ModelFile(
+        key = "tts_lexicon_en",
+        label = "Cách đọc tiếng Anh (lexicon)",
+        fileName = "lexicon-en-us.txt",
+        urls = listOf("$SHERPA_TTS/lexicon-en-us.txt"),
+        approxBytes = 6_300_000,
+        minBytes = 1_000_000,
+    )
+
+    val ALL = listOf(VAD, ASR, ASR_TOKENS, TTS_VOICE, TTS_LEXICON, TTS_NORMALIZER, TTS_VOICE_EN, TTS_LEXICON_EN)
 
     fun voiceModel(ctx: Context) = File(dir(ctx), TTS_VOICE.checkFiles[0])
     fun voiceTokens(ctx: Context) = File(dir(ctx), TTS_VOICE.checkFiles[1])
+    fun voiceEnModel(ctx: Context) = File(dir(ctx), TTS_VOICE_EN.checkFiles[0])
+    fun voiceEnTokens(ctx: Context) = File(dir(ctx), TTS_VOICE_EN.checkFiles[1])
     fun normalizerFst(ctx: Context) = File(dir(ctx), TTS_NORMALIZER.checkFiles[0])
 
     private val extractor = Executors.newSingleThreadExecutor()

@@ -11,7 +11,7 @@ App Android cá nhân: **tải video Facebook/TikTok** và **thuyết minh tiế
 ## Dùng lần đầu
 
 Mở app, thẻ **Chuẩn bị lần đầu** hiện ra:
-1. Bấm **Tải dữ liệu** (khoảng 420 MB, nên dùng Wi-Fi): nghe lời thoại, giọng đọc tiếng Việt và gói Google Dịch offline. Có thể thoát app, máy vẫn tải tiếp. Tải xong thẻ này tự ẩn.
+1. Bấm **Tải dữ liệu** (khoảng 500 MB, nên dùng Wi-Fi): nghe lời thoại, giọng đọc tiếng Việt và tiếng Anh, gói Google Dịch offline. Có thể thoát app, máy vẫn tải tiếp. Tải xong thẻ này tự ẩn.
 2. Bấm **Cho phép chạy ngầm**. Trên máy Xiaomi/Poco nên vào thêm: Cài đặt > Ứng dụng > MK VietDub > Tiết kiệm pin > **Không hạn chế**.
 
 ## Cách dùng
@@ -50,6 +50,7 @@ Màn hình chính chỉ có một thẻ **Thuyết minh video**:
 1. **Nghe lời thoại:** Silero VAD tách đoạn có tiếng nói, SenseVoice nhận lời qua [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx). Các đoạn bị cắt giữa câu được ghép lại.
 2. **Dịch:** Google Dịch offline (ML Kit).
 3. **Đọc thuyết minh:** giọng Piper vi_VN vais1000 (sherpa-onnx), có đọc số và ngày tháng; tự đọc nhanh hơn khi câu dài.
+   - **Tên riêng:** video tiếng Anh đọc tên bằng giọng Mỹ (Piper en_US lessac); video tiếng Trung đổi tên pinyin sang âm Hán Việt theo chữ Hán trong câu gốc (bảng [`hanviet.tsv`](tools/hanviet/README.md)); video tiếng Nhật đọc tên romaji theo từng âm kiểu Việt ("Yamada" → "da ma đa").
 4. **Ghép video:** trộn giọng đọc với tiếng gốc, mã hóa AAC, ghép với hình gốc (không mã hóa lại hình nên nhanh và giữ chất lượng).
 5. **Tải video:** [yt-dlp](https://github.com/yt-dlp/yt-dlp) qua [youtubedl-android](https://github.com/yausername/youtubedl-android), tự cập nhật tối đa 1 lần/ngày.
 

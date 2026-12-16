@@ -3,6 +3,16 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 1.1.0
+- **Đọc đúng tên riêng.** Trước đây giọng Việt bỏ qua (không đọc) mọi từ không có trong bảng phát âm, nên tên như "Yamada", "John" bị nuốt mất. Giờ:
+  - Video **tiếng Anh**: tên và từ tiếng Anh còn giữ trong bản dịch được đọc bằng **giọng Mỹ** (Piper en_US lessac), phần còn lại vẫn giọng Việt, nối liền trong câu.
+  - Video **tiếng Trung**: tên pinyin ("Zhang Wei") được đổi sang **âm Hán Việt** ("Trương Vĩ") dựa vào chữ Hán trong câu gốc; đổi cả trong phụ đề.
+  - Video **tiếng Nhật**: tên romaji đọc theo từng âm kiểu Việt ("Yamada" → "da ma đa", "Tokyo" → "tô ki ô"); phụ đề giữ nguyên chữ gốc.
+  - Tên nước ngoài không có trong từ điển tiếng Anh thì đọc thử theo âm Việt ("Elon" → "ê lôn").
+- Dữ liệu tải thêm khoảng 73 MB (giọng Mỹ + cách đọc tiếng Anh). Sau khi cập nhật, bấm **Tải dữ liệu** một lần.
+- Báo cáo thời gian ghi thêm số câu có tên riêng.
+- Kiểm thử mới: đổi romaji, đổi Hán Việt, chia giọng đọc, nối/đổi tần số giọng.
+
 ## 1.0.2
 - **Giao diện gọn lại**: màn hình chính chỉ còn thẻ **Thuyết minh video** (dán link → "Tải & thuyết minh" / "Chỉ tải", hoặc "Chọn video trong máy"), tiến độ, và danh sách **Video đã làm**.
 - Thẻ **Chuẩn bị lần đầu** (tải dữ liệu, cho phép chạy ngầm) tự ẩn khi đã xong.
