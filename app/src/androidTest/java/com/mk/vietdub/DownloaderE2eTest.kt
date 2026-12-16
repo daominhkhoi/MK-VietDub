@@ -25,27 +25,33 @@ class DownloaderE2eTest {
             while (!server.isClosed) {
                 val s: Socket = runCatching { server.accept() }.getOrNull() ?: break
                 thread(isDaemon = true) {
-                    s.use { sock ->
-                        val reader = sock.getInputStream().bufferedReader()
-                        val requestLine = reader.readLine() ?: return@use
-                        while (true) {
-                            val line = reader.readLine() ?: break
-                            if (line.isEmpty()) break
-                        }
-                        val out = sock.getOutputStream()
-                        val isHead = requestLine.startsWith("HEAD")
-                        val header = "HTTP/1.1 200 OK\r\n" +
-                            "Content-Type: video/mp4\r\n" +
-                            "Content-Length: ${file.length()}\r\n" +
-                            "Connection: close\r\n\r\n"
-                        out.write(header.toByteArray())
-                        if (!isHead) file.inputStream().use { it.copyTo(out) }
-                        out.flush()
-                    }
+                    // yt-dlp có thể đóng kết nối sớm (chỉ đọc thử phần đầu file): bỏ qua lỗi đó,
+                    // không để luồng máy chủ làm văng tiến trình kiểm thử.
+                    runCatching { handle(s, file) }
                 }
             }
         }
         return server
+    }
+
+    private fun handle(s: Socket, file: File) {
+        s.use { sock ->
+            val reader = sock.getInputStream().bufferedReader()
+            val requestLine = reader.readLine() ?: return
+            while (true) {
+                val line = reader.readLine() ?: break
+                if (line.isEmpty()) break
+            }
+            val out = sock.getOutputStream()
+            val isHead = requestLine.startsWith("HEAD")
+            val header = "HTTP/1.1 200 OK\r\n" +
+                "Content-Type: video/mp4\r\n" +
+                "Content-Length: ${file.length()}\r\n" +
+                "Connection: close\r\n\r\n"
+            out.write(header.toByteArray())
+            if (!isHead) file.inputStream().use { it.copyTo(out) }
+            out.flush()
+        }
     }
 
     @Test

@@ -3,6 +3,9 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 0.9.1
+- Sửa kiểm thử tải video: máy chủ web thử nghiệm làm văng tiến trình kiểm thử khi yt-dlp đóng kết nối sớm (lỗi của bài kiểm thử, không phải của app).
+
 ## 0.9.0 (bản ứng viên phát hành)
 - Kiểm thử mới trên máy ảo: tải video bằng yt-dlp từ máy chủ web chạy ngay trên máy ảo, lưu vào Thư viện và đọc lại được (kiểm tra cả bộ tải lẫn bước lưu video).
 - Tổng cộng 5 kiểm thử trên máy ảo + các kiểm thử đơn vị chạy mỗi lần build.
