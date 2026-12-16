@@ -3,6 +3,19 @@
 Phiên bản theo kiểu `MAJOR.MINOR.PATCH` (ghi trong `version.properties`).
 Mỗi bản build trên GitHub có thêm số build, ví dụ `0.2.0-b5`.
 
+## 1.0.0 – bản chính thức đầu tiên
+Tính năng:
+- Tải video Facebook/TikTok (dán link hoặc Chia sẻ thẳng từ app TikTok/Facebook), lưu vào Thư viện.
+- Thuyết minh tiếng Việt cho video tiếng Anh, Nhật, Trung (và Hàn, Quảng Đông): nghe lời thoại → dịch bằng Google Dịch offline → đọc bằng giọng Piper → ghép ra video mới, giữ tiếng gốc nhỏ bên dưới.
+- Chạy ngầm khi tắt màn hình, báo tiến độ trên thanh thông báo, làm tiếp khi bị ngắt.
+- Phụ đề tiếng Việt và song ngữ (.srt), báo cáo thời gian từng bước.
+- Danh sách video đã làm; cài đặt âm lượng tiếng gốc, tốc độ đọc, ngôn ngữ, số luồng CPU.
+- Tự ghi lỗi (kể cả khi văng app) để sao chép gửi đi.
+
+Chất lượng:
+- Mỗi lần build: kiểm thử đơn vị + 5 kiểm thử trên máy ảo Android 15 (trọn quy trình thuyết minh, làm tiếp video dở dang, ghép video, khởi động yt-dlp, tải video bằng yt-dlp).
+- Bản phát hành từ 1.0.0 không còn đánh dấu "thử nghiệm" trên GitHub.
+
 ## 0.9.1
 - Sửa kiểm thử tải video: máy chủ web thử nghiệm làm văng tiến trình kiểm thử khi yt-dlp đóng kết nối sớm (lỗi của bài kiểm thử, không phải của app).
 
