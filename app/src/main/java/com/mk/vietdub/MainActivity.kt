@@ -2,7 +2,6 @@ package com.mk.vietdub
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
@@ -53,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -78,6 +78,7 @@ object SharedLink {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppUpdate.cleanup(this)
         handleShare(intent)
         enableEdgeToEdge()
         setContent {
@@ -139,7 +140,6 @@ fun MainScreen() {
     val threads = remember { prefs.getInt("threads", 4) }
     var showSettings by remember { mutableStateOf(false) }
 
-    var crashReport by remember { mutableStateOf(Diag.pendingReport(ctx)) }
     val shared by SharedLink.pending.collectAsState()
 
     // Dọn model dịch cũ (HY-MT, ~1,1 GB) của bản thử trước.
@@ -251,19 +251,7 @@ fun MainScreen() {
             }
         }
 
-        // ---------- App vừa bị tắt bất thường ----------
-        crashReport?.let { report ->
-            Section(null) {
-                Text("App vừa bị tắt bất thường.", fontWeight = FontWeight.Medium)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { copyText(ctx, report) }) { Text("Sao chép báo lỗi") }
-                    TextButton(onClick = {
-                        Diag.clearReport(ctx)
-                        crashReport = null
-                    }) { Text("Ẩn") }
-                }
-            }
-        }
+        UpdateSection(enabled = !run.running)
 
         // ---------- Chuẩn bị lần đầu ----------
         if (needSetup || !batteryOk) {
@@ -402,9 +390,6 @@ fun MainScreen() {
                     run.stage == Stage.CANCELLED -> Text("Đã dừng. Bấm Bắt đầu thuyết minh để làm tiếp.")
                     run.stage == Stage.ERROR -> {
                         Text(run.error ?: "Có lỗi", color = MaterialTheme.colorScheme.error)
-                        OutlinedButton(onClick = {
-                            copyText(ctx, "Lỗi: ${run.error}\n\n" + Diag.log.value.joinToString("\n"))
-                        }) { Text("Sao chép báo lỗi") }
                     }
                 }
             }
@@ -471,9 +456,73 @@ private fun shareVideo(ctx: android.content.Context, uri: Uri) {
     }
 }
 
-private fun copyText(ctx: android.content.Context, text: String) {
-    ctx.getSystemService(ClipboardManager::class.java)
-        .setPrimaryClip(ClipData.newPlainText("MK VietDub", text))
+@Composable
+private fun UpdateSection(enabled: Boolean) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var token by remember { mutableStateOf("") }
+    var release by remember { mutableStateOf<AppUpdate.Release?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+
+    Section("Cập nhật ứng dụng") {
+        Text("Phiên bản hiện tại: ${appVersion(ctx)}")
+        OutlinedTextField(
+            value = token,
+            onValueChange = { token = it; release = null; message = "" },
+            label = { Text("Token GitHub chỉ đọc") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth(),
+            enabled = !busy,
+        )
+        OutlinedButton(enabled = enabled && !busy && token.isNotBlank(), onClick = {
+            busy = true
+            release = null
+            message = "Đang kiểm tra…"
+            val credential = token.trim()
+            scope.launch {
+                try {
+                    release = withContext(Dispatchers.IO) { AppUpdate.latest(ctx, credential) }
+                    message = release?.let { "Có bản mới ${it.tag}" } ?: "Bạn đang dùng bản mới nhất."
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    message = AppUpdate.errorMessage(e, "Không kiểm tra được cập nhật.")
+                } finally {
+                    busy = false
+                }
+            }
+        }) { Text("Kiểm tra cập nhật") }
+        release?.let { next ->
+            Button(enabled = enabled && !busy, onClick = {
+                if (!ctx.packageManager.canRequestPackageInstalls()) {
+                    message = "Cho phép cài ứng dụng từ nguồn này, rồi quay lại bấm Cập nhật."
+                    runCatching {
+                        ctx.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}")))
+                    }
+                } else {
+                    busy = true
+                    message = "Đang tải APK…"
+                    val credential = token.trim()
+                    scope.launch {
+                        try {
+                            val apk = withContext(Dispatchers.IO) { AppUpdate.download(ctx, next, credential) }
+                            AppUpdate.install(ctx, apk)
+                            message = "Xác nhận cài đặt trong cửa sổ Android."
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            message = AppUpdate.errorMessage(e, "Không tải hoặc mở được APK.")
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            }) { Text("Cập nhật") }
+        }
+        if (message.isNotEmpty()) Text(message)
+    }
 }
 
 private fun appVersion(ctx: android.content.Context): String = runCatching {
